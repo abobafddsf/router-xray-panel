@@ -7,7 +7,7 @@ use std::net::IpAddr;
 
 use crate::models::{RouterConfig, RouterStatus, ServerNode, WifiInterfaceInfo};
 use crate::ssh::{run_ssh, upload_bytes};
-use crate::vless::build_xray_config;
+use crate::vless::{build_xray_config, ru_direct_domains};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouterPlatform {
@@ -393,20 +393,24 @@ pub async fn write_router_scripts(
     let (stop_script, start_script) = match plat {
         RouterPlatform::Asuswrt => {
             let stop = r#"#!/bin/sh
+if [ -f /tmp/xray_wd.pid ]; then
+    kill $(cat /tmp/xray_wd.pid) 2>/dev/null || true
+    rm -f /tmp/xray_wd.pid
+fi
 killall xray 2>/dev/null || true
 
 for IF in wl0 wl0.1 wl0.2 wl0.3 wl0.4 wl1 wl1.1 wl1.2 wl1.3 wl1.4 wl2 wl2.1 wl2.2; do
-    ebtables -t broute -D BROUTING -i "$IF" -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT 2>/dev/null || true
+    while ebtables -t broute -D BROUTING -i "$IF" -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT 2>/dev/null; do :; done
 done
 
-iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null || true
-iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p tcp -j XRAY_IOT 2>/dev/null || true
+while iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null; do :; done
+while iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p tcp -j XRAY_IOT 2>/dev/null; do :; done
 iptables -t nat -F XRAY_IOT 2>/dev/null || true
 iptables -t nat -X XRAY_IOT 2>/dev/null || true
 
-iptables -D INPUT -m mark --mark 0x4800/0x4800 -p tcp --dport 12345 -j ACCEPT 2>/dev/null || true
-iptables -D INPUT -m mark --mark 0x4800/0x4800 -p udp --dport 1053 -j ACCEPT 2>/dev/null || true
-iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP 2>/dev/null || true
+while iptables -D INPUT -m mark --mark 0x4800/0x4800 -p tcp --dport 12345 -j ACCEPT 2>/dev/null; do :; done
+while iptables -D INPUT -m mark --mark 0x4800/0x4800 -p udp --dport 1053 -j ACCEPT 2>/dev/null; do :; done
+while iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP 2>/dev/null; do :; done
 "#
             .to_string();
 
@@ -438,7 +442,14 @@ if [ ! -x /tmp/xray ]; then
     chmod +x /tmp/xray
 fi
 
-/tmp/xray run -c {base_dir}/config.json >/tmp/xray.log 2>&1 &
+# Start Xray with low-RAM Go GC limits + auto-restart watchdog
+(
+    while true; do
+        GOMEMLIMIT=36MiB GOGC=30 /tmp/xray run -c {base_dir}/config.json >/tmp/xray.log 2>&1
+        sleep 2
+    done
+) </dev/null >/dev/null 2>&1 &
+echo $! > /tmp/xray_wd.pid
 sleep 2
 
 {ebt_rules}
@@ -784,7 +795,18 @@ pub async fn deploy_custom_json(
         );
 
         let ob_count = proxy_outbounds.len();
+        proxy_outbounds.push(serde_json::json!({
+            "tag": "direct",
+            "protocol": "freedom"
+        }));
         clean_root.insert("outbounds".into(), serde_json::Value::Array(proxy_outbounds));
+
+        let ru_rule = serde_json::json!({
+            "type": "field",
+            "inboundTag": ["tproxy-tcp"],
+            "domain": ru_direct_domains(),
+            "outboundTag": "direct"
+        });
 
         if ob_count > 1 {
             let costs: Vec<serde_json::Value> = (0..ob_count)
@@ -802,13 +824,14 @@ pub async fn deploy_custom_json(
                 serde_json::json!({
                     "subjectSelector": ["proxy-"],
                     "probeUrl": "https://www.gstatic.com/generate_204",
-                    "probeInterval": "30s",
-                    "enableConcurrency": true
+                    "probeInterval": "60s",
+                    "enableConcurrency": false
                 }),
             );
             clean_root.insert(
                 "routing".into(),
                 serde_json::json!({
+                    "domainStrategy": "AsIs",
                     "balancers": [
                         {
                             "tag": "vpn-balancer",
@@ -827,10 +850,26 @@ pub async fn deploy_custom_json(
                         }
                     ],
                     "rules": [
+                        ru_rule,
                         {
                             "type": "field",
                             "inboundTag": ["tproxy-tcp", "dns-udp"],
                             "balancerTag": "vpn-balancer"
+                        }
+                    ]
+                }),
+            );
+        } else {
+            clean_root.insert(
+                "routing".into(),
+                serde_json::json!({
+                    "domainStrategy": "AsIs",
+                    "rules": [
+                        ru_rule,
+                        {
+                            "type": "field",
+                            "inboundTag": ["tproxy-tcp", "dns-udp"],
+                            "outboundTag": "proxy-1"
                         }
                     ]
                 }),

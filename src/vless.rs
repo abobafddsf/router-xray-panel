@@ -210,11 +210,44 @@ fn build_vless_outbound(node: &ServerNode, tag: &str) -> Value {
     })
 }
 
+pub fn ru_direct_domains() -> Vec<&'static str> {
+    vec![
+        "domain:ru",
+        "domain:su",
+        "domain:xn--p1ai",
+        "domain:vk.com",
+        "domain:userapi.com",
+        "domain:yandex.com",
+        "domain:yandex.net",
+        "domain:yastatic.net",
+        "domain:avito.st",
+        "domain:2gis.com",
+        "domain:sberbank.com",
+        "domain:wildberries.by",
+        "domain:wbbasket.ru",
+        "domain:wbstatic.net",
+        "domain:ozon.ru",
+        "domain:ozone.ru",
+        "domain:okcdn.ru",
+        "domain:vkuser.net",
+        "domain:vk-cdn.net",
+        "domain:mradx.net",
+        "domain:tbank.ru",
+        "domain:tinkoff.ru",
+        "domain:sber.ru",
+        "domain:gosuslugi.ru",
+    ]
+}
+
 pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value {
     let mut outbounds = vec![build_vless_outbound(primary, "primary")];
     for (idx, b) in backups.iter().enumerate() {
         outbounds.push(build_vless_outbound(b, &format!("backup-{}", idx + 1)));
     }
+    outbounds.push(json!({
+        "tag": "direct",
+        "protocol": "freedom"
+    }));
 
     let mut root = serde_json::Map::new();
     root.insert(
@@ -256,6 +289,13 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
     );
     root.insert("outbounds".into(), Value::Array(outbounds));
 
+    let ru_rule = json!({
+        "type": "field",
+        "inboundTag": ["tproxy-tcp"],
+        "domain": ru_direct_domains(),
+        "outboundTag": "direct"
+    });
+
     if !backups.is_empty() {
         let mut costs = vec![json!({
             "regexp": false,
@@ -275,13 +315,14 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
             json!({
                 "subjectSelector": ["primary", "backup-"],
                 "probeUrl": "https://www.gstatic.com/generate_204",
-                "probeInterval": "30s",
-                "enableConcurrency": true
+                "probeInterval": "60s",
+                "enableConcurrency": false
             }),
         );
         root.insert(
             "routing".into(),
             json!({
+                "domainStrategy": "AsIs",
                 "balancers": [
                     {
                         "tag": "vpn-balancer",
@@ -291,19 +332,35 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
                             "type": "leastLoad",
                             "settings": {
                                 "expected": 1,
-                                "maxRTT": "1500ms",
+                                "maxRTT": "2000ms",
                                 "tolerance": 0.1,
-                                "baselines": ["100ms", "300ms", "800ms"],
+                                "baselines": ["150ms", "500ms", "1200ms"],
                                 "costs": costs
                             }
                         }
                     }
                 ],
                 "rules": [
+                    ru_rule,
                     {
                         "type": "field",
                         "inboundTag": ["tproxy-tcp", "dns-udp"],
                         "balancerTag": "vpn-balancer"
+                    }
+                ]
+            }),
+        );
+    } else {
+        root.insert(
+            "routing".into(),
+            json!({
+                "domainStrategy": "AsIs",
+                "rules": [
+                    ru_rule,
+                    {
+                        "type": "field",
+                        "inboundTag": ["tproxy-tcp", "dns-udp"],
+                        "outboundTag": "primary"
                     }
                 ]
             }),
