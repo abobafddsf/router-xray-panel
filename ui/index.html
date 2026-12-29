@@ -984,8 +984,8 @@
           <div class="gh-box-hdr">
             <span>Загрузить свой Xray config.json на роутер</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none" onchange="loadJsonFile(event)" />
-              <button class="btn sm" onclick="document.getElementById('jsonFileInput').click()">📂 Открыть .json</button>
+              <input type="file" id="jsonFileInput" accept=".json,.txt,application/json,text/plain" style="display:none" onchange="loadJsonFile(event)" />
+              <button class="btn sm" onclick="document.getElementById('jsonFileInput').click()">📂 Открыть .json / .txt</button>
               <button class="btn sm" onclick="formatCustomJson()">✨ Форматировать</button>
               <button class="btn sm" onclick="document.getElementById('customJsonInput').value=''">Очистить</button>
             </div>
@@ -1708,7 +1708,8 @@ function loadJsonFile(ev) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    document.getElementById('customJsonInput').value = reader.result || '';
+    const txt = String(reader.result || '').replace(/^\uFEFF/, '');
+    document.getElementById('customJsonInput').value = txt;
     toast('Файл загружен: ' + file.name);
   };
   reader.readAsText(file);
@@ -1718,7 +1719,7 @@ function loadJsonFile(ev) {
 function formatCustomJson() {
   const el = document.getElementById('customJsonInput');
   try {
-    const obj = JSON.parse(el.value);
+    const obj = JSON.parse(el.value.replace(/^\uFEFF/, ''));
     el.value = JSON.stringify(obj, null, 2);
     toast('JSON валиден и отформатирован');
   } catch (e) {
@@ -1727,7 +1728,7 @@ function formatCustomJson() {
 }
 
 async function deployCustomJson() {
-  const raw = document.getElementById('customJsonInput').value.trim();
+  const raw = document.getElementById('customJsonInput').value.replace(/^\uFEFF/, '').trim();
   if (!raw) return toast('Вставьте или откройте JSON-конфиг', true);
   try {
     JSON.parse(raw);

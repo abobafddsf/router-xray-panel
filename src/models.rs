@@ -72,6 +72,8 @@ pub struct WifiInterfaceInfo {
 pub struct RouterStatus {
     pub connected: bool,
     pub platform: String,
+    #[serde(default)]
+    pub base_dir: String,
     pub arch: String,
     pub storage_free: String,
     pub xray_installed: bool,

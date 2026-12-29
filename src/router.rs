@@ -46,20 +46,52 @@ pub async fn probe_router(cfg: &RouterConfig) -> Result<RouterStatus> {
     let cmd = r#"
 if [ -f /etc/openwrt_release ]; then
     PLAT="openwrt"
-    BASE="/etc/xray-panel"
-    STOR=$(df -h /overlay 2>/dev/null | awk 'NR==2{print $4" / "$2}')
-    [ -z "$STOR" ] && STOR=$(df -h / 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+    AVAIL=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')
+    [ -z "$AVAIL" ] && AVAIL=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -f /etc/xray-panel/xray.gz ] && [ "${AVAIL:-0}" -ge 256 ]; then
+        BASE="/etc/xray-panel"
+    elif [ "${AVAIL:-0}" -ge 16384 ]; then
+        BASE="/etc/xray-panel"
+    else
+        BASE="/tmp/xray-panel"
+    fi
+    STOR=$(df -h "$BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+    [ -z "$STOR" ] && STOR=$(df -h /overlay 2>/dev/null | awk 'NR==2{print $4" / "$2}')
 elif [ -f /opt/etc/entware_release ] && [ ! -d /jffs ]; then
     PLAT="keenetic"
     BASE="/opt/etc/xray-panel"
     STOR=$(df -h /opt 2>/dev/null | awk 'NR==2{print $4" / "$2}')
 else
     PLAT="asuswrt"
-    BASE="/jffs/xray"
-    STOR=$(df -h /jffs 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+    JFFS_AVAIL=$(df -k /jffs 2>/dev/null | awk 'NR==2{print $4}')
+    USB_BASE=""
+    for d in /tmp/mnt/*; do
+        [ -d "$d" ] || continue
+        case "$d" in */defaults) continue ;; esac
+        U_AVAIL=$(df -k "$d" 2>/dev/null | awk 'NR==2{print $4}')
+        if [ "${U_AVAIL:-0}" -ge 20480 ]; then
+            USB_BASE="$d/xray"
+            break
+        fi
+    done
+
+    if [ -f /jffs/xray/xray.gz ] && [ "${JFFS_AVAIL:-0}" -ge 256 ]; then
+        BASE="/jffs/xray"
+        STOR=$(df -h /jffs 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+    elif [ -n "$USB_BASE" ]; then
+        BASE="$USB_BASE"
+        STOR=$(df -h "$(dirname "$USB_BASE")" 2>/dev/null | awk 'NR==2{print $4" / "$2" (USB)"}')
+    elif [ "${JFFS_AVAIL:-0}" -ge 16384 ]; then
+        BASE="/jffs/xray"
+        STOR=$(df -h /jffs 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+    else
+        BASE="/tmp/xray-panel"
+        STOR=$(df -h /tmp 2>/dev/null | awk 'NR==2{print $4" / "$2" (RAM)"}')
+    fi
 fi
 
 echo "PLATFORM=$PLAT"
+echo "BASE_DIR=$BASE"
 echo "ARCH=$(uname -m)"
 echo "STORAGE=$STOR"
 echo "INSTALLED=$([ -f "$BASE/xray.gz" ] && echo 1 || echo 0)"
@@ -87,6 +119,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
 
     let out = run_ssh(cfg, cmd).await?;
     let mut platform = RouterPlatform::Asuswrt;
+    let mut base_dir = String::new();
     let mut arch = String::new();
     let mut storage_free = String::new();
     let mut xray_installed = false;
@@ -132,6 +165,8 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
             nat_packets.push_str(l);
         } else if let Some(v) = l.strip_prefix("PLATFORM=") {
             platform = RouterPlatform::from_tag(v);
+        } else if let Some(v) = l.strip_prefix("BASE_DIR=") {
+            base_dir = v.to_string();
         } else if let Some(v) = l.strip_prefix("ARCH=") {
             arch = v.to_string();
         } else if let Some(v) = l.strip_prefix("STORAGE=") {
@@ -143,9 +178,14 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
         }
     }
 
+    if base_dir.is_empty() {
+        base_dir = platform.base_dir().to_string();
+    }
+
     Ok(RouterStatus {
         connected: true,
         platform: platform.as_str().to_string(),
+        base_dir,
         arch,
         storage_free,
         xray_installed,
@@ -169,9 +209,16 @@ fn xray_asset_for_arch(arch: &str) -> Result<&'static str> {
 }
 
 pub async fn install_xray_on_router(cfg: &RouterConfig) -> Result<String> {
+    // Clean any broken partial xray.gz on full /jffs before probing space
+    let _ = run_ssh(
+        cfg,
+        "if [ -f /jffs/xray/xray.gz ] && [ \"$(df -k /jffs 2>/dev/null | awk 'NR==2{print $4}')\" -lt 256 ]; then rm -f /jffs/xray/xray.gz; fi",
+    )
+    .await;
+
     let status = probe_router(cfg).await?;
     let plat = RouterPlatform::from_tag(&status.platform);
-    let base_dir = plat.base_dir();
+    let base_dir = status.base_dir.clone();
     let asset_name = xray_asset_for_arch(&status.arch)?;
 
     let client = reqwest::Client::builder()
@@ -222,19 +269,28 @@ pub async fn install_xray_on_router(cfg: &RouterConfig) -> Result<String> {
     .await??;
 
     let size_mb = (gz_bytes.len() as f64) / (1024.0 * 1024.0);
-    run_ssh(cfg, &format!("mkdir -p {base_dir}")).await?;
-    upload_bytes(cfg, &format!("{base_dir}/xray.gz"), &gz_bytes).await?;
+    run_ssh(cfg, &format!("mkdir -p '{base_dir}'")).await?;
+    if let Err(e) = upload_bytes(cfg, &format!("{base_dir}/xray.gz"), &gz_bytes).await {
+        let _ = run_ssh(cfg, &format!("rm -f '{base_dir}/xray.gz'")).await;
+        return Err(e);
+    }
 
     let check = run_ssh(
         cfg,
-        &format!("gzip -t {base_dir}/xray.gz && echo GZIP_OK && df -h {base_dir} | tail -n 1"),
+        &format!("gzip -t '{base_dir}/xray.gz' && echo GZIP_OK && df -h '{base_dir}' | tail -n 1"),
     )
     .await?;
 
-    write_router_scripts(cfg, plat, &[]).await?;
+    write_router_scripts(cfg, plat, &base_dir, &[]).await?;
+
+    let ram_note = if base_dir.starts_with("/tmp") {
+        "\n⚠️ На роутере мало места во флеш-памяти (/jffs), поэтому Xray установлен в ОЗУ (/tmp/xray-panel). Работает отлично до перезагрузки; для постоянного хранения подключите USB-флешку."
+    } else {
+        ""
+    };
 
     Ok(format!(
-        "[{plat_name}] Xray-core {tag} ({asset_name}, {size_mb:.2} МБ) установлен в {base_dir}/xray.gz!\n{}",
+        "[{plat_name}] Xray-core {tag} ({asset_name}, {size_mb:.2} МБ) установлен в {base_dir}/xray.gz!{ram_note}\n{}",
         check.trim(),
         plat_name = plat.as_str()
     ))
@@ -262,9 +318,9 @@ async fn resolve_server_ips(nodes: &[&ServerNode]) -> Vec<String> {
 pub async fn write_router_scripts(
     cfg: &RouterConfig,
     plat: RouterPlatform,
+    base_dir: &str,
     bypass_ips: &[String],
 ) -> Result<()> {
-    let base_dir = plat.base_dir();
     let iface = if cfg.wifi_interface.trim().is_empty() {
         match plat {
             RouterPlatform::Asuswrt => "wl0.2",
@@ -311,8 +367,12 @@ iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP 2>/d
                 r#"#!/bin/sh
 {base_dir}/stop.sh
 
-if [ ! -f {base_dir}/xray.gz ] || [ ! -f {base_dir}/config.json ]; then
-    echo "ERROR: xray.gz or config.json missing"
+if [ ! -f {base_dir}/xray.gz ]; then
+    echo "ERROR: xray.gz missing — нажмите сначала 'Установить Xray (1 клик)'"
+    exit 1
+fi
+if [ ! -f {base_dir}/config.json ]; then
+    echo "ERROR: config.json missing — сначала выберите сервер или загрузите JSON"
     exit 1
 fi
 
@@ -362,8 +422,12 @@ iptables -D FORWARD -i {iface} -p udp --dport 443 -j DROP 2>/dev/null || true
                 r#"#!/bin/sh
 {base_dir}/stop.sh
 
-if [ ! -f {base_dir}/xray.gz ] || [ ! -f {base_dir}/config.json ]; then
-    echo "ERROR: xray.gz or config.json missing"
+if [ ! -f {base_dir}/xray.gz ]; then
+    echo "ERROR: xray.gz missing — нажмите сначала 'Установить Xray (1 клик)'"
+    exit 1
+fi
+if [ ! -f {base_dir}/config.json ]; then
+    echo "ERROR: config.json missing — сначала выберите сервер или загрузите JSON"
     exit 1
 fi
 
@@ -400,9 +464,9 @@ iptables -I FORWARD 1 -i {iface} -p udp --dport 443 -j DROP
     Ok(())
 }
 
-async fn detect_platform(cfg: &RouterConfig) -> Result<RouterPlatform> {
+async fn detect_platform_and_dir(cfg: &RouterConfig) -> Result<(RouterPlatform, String)> {
     let status = probe_router(cfg).await?;
-    Ok(RouterPlatform::from_tag(&status.platform))
+    Ok((RouterPlatform::from_tag(&status.platform), status.base_dir))
 }
 
 pub async fn deploy_config_and_start(
@@ -410,8 +474,7 @@ pub async fn deploy_config_and_start(
     primary: &ServerNode,
     backups: &[ServerNode],
 ) -> Result<String> {
-    let plat = detect_platform(cfg).await?;
-    let base_dir = plat.base_dir();
+    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
     let config_json = build_xray_config(primary, backups);
     let config_str = serde_json::to_string_pretty(&config_json)?;
 
@@ -421,12 +484,12 @@ pub async fn deploy_config_and_start(
     }
     let bypass_ips = resolve_server_ips(&nodes).await;
 
-    write_router_scripts(cfg, plat, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &bypass_ips).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
         cfg,
-        &format!("{base_dir}/start.sh && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING') && tail -n 8 /tmp/xray.log 2>/dev/null"),
+        &format!("'{base_dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING') && tail -n 8 /tmp/xray.log 2>/dev/null"),
     )
     .await?;
 
@@ -455,11 +518,10 @@ pub async fn deploy_config_and_start(
 }
 
 pub async fn start_vpn(cfg: &RouterConfig) -> Result<String> {
-    let plat = detect_platform(cfg).await?;
-    let base_dir = plat.base_dir();
+    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
     let out = run_ssh(
         cfg,
-        &format!("{base_dir}/start.sh && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING')"),
+        &format!("'{base_dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING')"),
     )
     .await?;
     if out.contains("XRAY_NOT_RUNNING") {
@@ -469,9 +531,8 @@ pub async fn start_vpn(cfg: &RouterConfig) -> Result<String> {
 }
 
 pub async fn stop_vpn(cfg: &RouterConfig) -> Result<String> {
-    let plat = detect_platform(cfg).await?;
-    let base_dir = plat.base_dir();
-    run_ssh(cfg, &format!("{base_dir}/stop.sh")).await?;
+    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
+    run_ssh(cfg, &format!("'{base_dir}/stop.sh'")).await?;
     Ok(format!(
         "[{}] VPN остановлен, маршрутизация возвращена в обычный режим.",
         plat.as_str()
@@ -529,70 +590,188 @@ async fn resolve_host_pairs(pairs: &[(String, u16)]) -> Vec<String> {
     ips.into_iter().collect()
 }
 
+fn migrate_legacy_vless_outbounds(val: &mut serde_json::Value) {
+    let Some(outbounds) = val.get_mut("outbounds").and_then(|v| v.as_array_mut()) else {
+        return;
+    };
+    for ob in outbounds {
+        let is_vless = ob
+            .get("protocol")
+            .and_then(|v| v.as_str())
+            .map(|p| p.eq_ignore_ascii_case("vless"))
+            .unwrap_or(false);
+        if !is_vless {
+            continue;
+        }
+        let Some(settings) = ob.get_mut("settings").and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        if let Some(vnext_val) = settings.remove("vnext") {
+            if let Some(first) = vnext_val.as_array().and_then(|a| a.first()) {
+                if let Some(addr) = first.get("address").cloned() {
+                    settings.insert("address".into(), addr);
+                }
+                if let Some(port) = first.get("port").cloned() {
+                    settings.insert("port".into(), port);
+                }
+                if let Some(user) = first
+                    .get("users")
+                    .and_then(|u| u.as_array())
+                    .and_then(|a| a.first())
+                {
+                    if let Some(id) = user.get("id").cloned() {
+                        settings.insert("id".into(), id);
+                    }
+                    if let Some(enc) = user.get("encryption").cloned() {
+                        settings.insert("encryption".into(), enc);
+                    }
+                    if let Some(flow) = user.get("flow").and_then(|f| f.as_str()) {
+                        if !flow.is_empty() {
+                            settings.insert("flow".into(), serde_json::json!(flow));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn strip_geo_references(val: &mut serde_json::Value) {
+    let is_geo = |s: &str| s.starts_with("geosite:") || s.starts_with("geoip:");
+
+    if let Some(servers) = val
+        .get_mut("dns")
+        .and_then(|d| d.get_mut("servers"))
+        .and_then(|s| s.as_array_mut())
+    {
+        for srv in servers {
+            if let Some(domains) = srv.get_mut("domains").and_then(|d| d.as_array_mut()) {
+                domains.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
+            }
+        }
+    }
+
+    if let Some(rules) = val
+        .get_mut("routing")
+        .and_then(|r| r.get_mut("rules"))
+        .and_then(|r| r.as_array_mut())
+    {
+        rules.retain_mut(|rule| {
+            let had_domain = rule.get("domain").is_some();
+            let had_ip = rule.get("ip").is_some();
+            if let Some(doms) = rule.get_mut("domain").and_then(|d| d.as_array_mut()) {
+                doms.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
+            }
+            if let Some(ips) = rule.get_mut("ip").and_then(|d| d.as_array_mut()) {
+                ips.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
+            }
+            let empty_dom = rule
+                .get("domain")
+                .and_then(|d| d.as_array())
+                .map(|a| a.is_empty())
+                .unwrap_or(false);
+            let empty_ip = rule
+                .get("ip")
+                .and_then(|d| d.as_array())
+                .map(|a| a.is_empty())
+                .unwrap_or(false);
+            if empty_dom {
+                if let Some(obj) = rule.as_object_mut() {
+                    obj.remove("domain");
+                }
+            }
+            if empty_ip {
+                if let Some(obj) = rule.as_object_mut() {
+                    obj.remove("ip");
+                }
+            }
+            // Drop rule only if it lost all of its domain/ip matchers and has no other matcher
+            let lost_all = (had_domain && empty_dom && !had_ip)
+                || (had_ip && empty_ip && !had_domain)
+                || (had_domain && empty_dom && had_ip && empty_ip);
+            if lost_all {
+                let has_other = rule.get("inboundTag").is_some()
+                    || rule.get("port").is_some()
+                    || rule.get("protocol").is_some()
+                    || rule.get("network").is_some();
+                has_other
+            } else {
+                true
+            }
+        });
+    }
+}
+
 pub async fn deploy_custom_json(
     cfg: &RouterConfig,
     raw_json: &str,
     adapt_inbounds: bool,
 ) -> Result<String> {
+    let cleaned = raw_json.trim_start_matches('\u{feff}').trim();
     let mut parsed: serde_json::Value =
-        serde_json::from_str(raw_json).context("Некорректный JSON-конфиг")?;
-    let Some(obj) = parsed.as_object_mut() else {
+        serde_json::from_str(cleaned).context("Некорректный JSON-конфиг")?;
+    if !parsed.is_object() {
         return Err(anyhow!("Корневой элемент JSON должен быть объектом {{ ... }}"));
-    };
-
-    if adapt_inbounds {
-        obj.insert(
-            "log".into(),
-            serde_json::json!({
-                "access": "none",
-                "loglevel": "warning"
-            }),
-        );
-        obj.insert(
-            "inbounds".into(),
-            serde_json::json!([
-                {
-                    "tag": "tproxy-tcp",
-                    "listen": "0.0.0.0",
-                    "port": 12345,
-                    "protocol": "dokodemo-door",
-                    "settings": {
-                        "network": "tcp",
-                        "followRedirect": true
-                    },
-                    "sniffing": {
-                        "enabled": true,
-                        "destOverride": ["http", "tls"]
-                    }
-                },
-                {
-                    "tag": "dns-udp",
-                    "listen": "0.0.0.0",
-                    "port": 1053,
-                    "protocol": "dokodemo-door",
-                    "settings": {
-                        "address": "1.1.1.1",
-                        "port": 53,
-                        "network": "udp"
-                    }
-                }
-            ]),
-        );
     }
 
     let host_pairs = collect_outbound_hosts(&parsed);
+
+    if adapt_inbounds {
+        migrate_legacy_vless_outbounds(&mut parsed);
+        strip_geo_references(&mut parsed);
+
+        if let Some(obj) = parsed.as_object_mut() {
+            obj.insert(
+                "log".into(),
+                serde_json::json!({
+                    "access": "none",
+                    "loglevel": "warning"
+                }),
+            );
+            obj.insert(
+                "inbounds".into(),
+                serde_json::json!([
+                    {
+                        "tag": "tproxy-tcp",
+                        "listen": "0.0.0.0",
+                        "port": 12345,
+                        "protocol": "dokodemo-door",
+                        "settings": {
+                            "network": "tcp",
+                            "followRedirect": true
+                        },
+                        "sniffing": {
+                            "enabled": true,
+                            "destOverride": ["http", "tls"]
+                        }
+                    },
+                    {
+                        "tag": "dns-udp",
+                        "listen": "0.0.0.0",
+                        "port": 1053,
+                        "protocol": "dokodemo-door",
+                        "settings": {
+                            "address": "1.1.1.1",
+                            "port": 53,
+                            "network": "udp"
+                        }
+                    }
+                ]),
+            );
+        }
+    }
+
     let bypass_ips = resolve_host_pairs(&host_pairs).await;
 
-    let plat = detect_platform(cfg).await?;
-    let base_dir = plat.base_dir();
+    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
     let config_str = serde_json::to_string_pretty(&parsed)?;
 
-    write_router_scripts(cfg, plat, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &bypass_ips).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
         cfg,
-        &format!("{base_dir}/start.sh && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING') && tail -n 10 /tmp/xray.log 2>/dev/null"),
+        &format!("'{base_dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING') && tail -n 10 /tmp/xray.log 2>/dev/null"),
     )
     .await?;
 
@@ -604,7 +783,7 @@ pub async fn deploy_custom_json(
         "[{}] Пользовательский JSON-конфиг применён! Исключено IP из NAT: {}{}\n{}",
         plat.as_str(),
         bypass_ips.len(),
-        if adapt_inbounds { " (inbounds адаптированы)" } else { " (raw JSON)" },
+        if adapt_inbounds { " (адаптировано под Xray 26 + роутер)" } else { " (raw JSON)" },
         out.trim()
     ))
 }
