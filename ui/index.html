@@ -770,7 +770,7 @@
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <span class="label" id="topStatusBadge">Не проверено</span>
         <button class="btn sm" onclick="saveAndProbe()">Проверить роутер</button>
-        <button class="btn primary sm" onclick="deploySelected()">Применить на роутер</button>
+        <button class="btn primary sm" onclick="smartDeploy()">Применить на роутер</button>
       </div>
     </div>
 
@@ -1750,6 +1750,13 @@ async function deployCustomJson() {
     log('Ошибка загрузки JSON: ' + e.message);
     toast(e.message, true);
   }
+}
+
+function smartDeploy() {
+  if (currentTab === 'json') {
+    return deployCustomJson();
+  }
+  return deploySelected();
 }
 
 async function deploySelected() {

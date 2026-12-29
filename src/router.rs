@@ -94,7 +94,7 @@ echo "PLATFORM=$PLAT"
 echo "BASE_DIR=$BASE"
 echo "ARCH=$(uname -m)"
 echo "STORAGE=$STOR"
-echo "INSTALLED=$([ -f "$BASE/xray.gz" ] && echo 1 || echo 0)"
+echo "INSTALLED=$( ( [ -f "$BASE/xray.gz" ] || [ -x /tmp/xray ] ) && echo 1 || echo 0 )"
 echo "RUNNING=$(ps w 2>/dev/null | grep '[x]ray run' >/dev/null || ps 2>/dev/null | grep '[x]ray run' >/dev/null && echo 1 || echo 0)"
 
 echo "===WIFI_START==="
@@ -275,22 +275,32 @@ pub async fn install_xray_on_router(cfg: &RouterConfig) -> Result<String> {
         return Err(e);
     }
 
-    let check = run_ssh(
-        cfg,
-        &format!("gzip -t '{base_dir}/xray.gz' && echo GZIP_OK && df -h '{base_dir}' | tail -n 1"),
-    )
-    .await?;
+    let check = if base_dir.starts_with("/tmp") {
+        // RAM mode: unpack directly to /tmp/xray and remove xray.gz to save ~13 MB RAM
+        run_ssh(
+            cfg,
+            &format!("gzip -dc '{base_dir}/xray.gz' > /tmp/xray && chmod +x /tmp/xray && rm -f '{base_dir}/xray.gz' && echo UNPACKED_RAM_OK && df -h /tmp | tail -n 1"),
+        )
+        .await?
+    } else {
+        run_ssh(
+            cfg,
+            &format!("gzip -t '{base_dir}/xray.gz' && echo GZIP_OK && df -h '{base_dir}' | tail -n 1"),
+        )
+        .await?
+    };
 
-    write_router_scripts(cfg, plat, &base_dir, &[]).await?;
+    let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &[]).await?;
 
     let ram_note = if base_dir.starts_with("/tmp") {
-        "\n⚠️ На роутере мало места во флеш-памяти (/jffs), поэтому Xray установлен в ОЗУ (/tmp/xray-panel). Работает отлично до перезагрузки; для постоянного хранения подключите USB-флешку."
+        "\n⚠️ На роутере мало места во флеш-памяти (/jffs), поэтому Xray распакован прямо в ОЗУ (/tmp/xray, архив удалён для экономии +13 МБ RAM). Работает до перезагрузки; для постоянного хранения подключите USB-флешку."
     } else {
         ""
     };
 
     Ok(format!(
-        "[{plat_name}] Xray-core {tag} ({asset_name}, {size_mb:.2} МБ) установлен в {base_dir}/xray.gz!{ram_note}\n{}",
+        "[{plat_name}] Xray-core {tag} ({asset_name}, {size_mb:.2} МБ) установлен!{ram_note}\n{}",
         check.trim(),
         plat_name = plat.as_str()
     ))
@@ -315,21 +325,43 @@ async fn resolve_server_ips(nodes: &[&ServerNode]) -> Vec<String> {
     ips.into_iter().collect()
 }
 
+fn matching_asus_ifaces(status: &RouterStatus, selected_iface: &str) -> Vec<String> {
+    let target = selected_iface.trim();
+    if target.is_empty() {
+        return vec!["wl0.2".to_string()];
+    }
+    if let Some(found) = status.wifi_interfaces.iter().find(|w| w.iface == target) {
+        let mut all: Vec<String> = status
+            .wifi_interfaces
+            .iter()
+            .filter(|w| w.ssid == found.ssid)
+            .map(|w| w.iface.clone())
+            .collect();
+        if !all.is_empty() {
+            all.sort();
+            all.dedup();
+            return all;
+        }
+    }
+    vec![target.to_string()]
+}
+
 pub async fn write_router_scripts(
     cfg: &RouterConfig,
     plat: RouterPlatform,
     base_dir: &str,
+    ifaces: &[String],
     bypass_ips: &[String],
 ) -> Result<()> {
-    let iface = if cfg.wifi_interface.trim().is_empty() {
-        match plat {
+    let primary_iface = ifaces
+        .first()
+        .map(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(match plat {
             RouterPlatform::Asuswrt => "wl0.2",
             RouterPlatform::OpenWrt => "br-lan",
             RouterPlatform::Keenetic => "br0",
-        }
-    } else {
-        cfg.wifi_interface.trim()
-    };
+        });
 
     let mut bypass_list = vec![
         "127.0.0.0/8".to_string(),
@@ -348,7 +380,7 @@ pub async fn write_router_scripts(
             let stop = r#"#!/bin/sh
 killall xray 2>/dev/null || true
 
-for IF in wl0 wl0.1 wl0.2 wl0.3 wl0.4 wl1 wl1.1 wl1.2 wl1.3 wl2 wl2.1 wl2.2; do
+for IF in wl0 wl0.1 wl0.2 wl0.3 wl0.4 wl1 wl1.1 wl1.2 wl1.3 wl1.4 wl2 wl2.1 wl2.2; do
     ebtables -t broute -D BROUTING -i "$IF" -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT 2>/dev/null || true
 done
 
@@ -363,12 +395,22 @@ iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP 2>/d
 "#
             .to_string();
 
+            let ebt_rules: String = ifaces
+                .iter()
+                .map(|i| {
+                    format!(
+                        "if ip link show {i} >/dev/null 2>&1; then ebtables -t broute -A BROUTING -i {i} -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT; fi"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+
             let start = format!(
                 r#"#!/bin/sh
 {base_dir}/stop.sh
 
-if [ ! -f {base_dir}/xray.gz ]; then
-    echo "ERROR: xray.gz missing — нажмите сначала 'Установить Xray (1 клик)'"
+if [ ! -x /tmp/xray ] && [ ! -f {base_dir}/xray.gz ]; then
+    echo "ERROR: xray missing — нажмите сначала 'Установить Xray (1 клик)'"
     exit 1
 fi
 if [ ! -f {base_dir}/config.json ]; then
@@ -384,7 +426,7 @@ fi
 /tmp/xray run -c {base_dir}/config.json >/tmp/xray.log 2>&1 &
 sleep 2
 
-ebtables -t broute -A BROUTING -i {iface} -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT
+{ebt_rules}
 
 iptables -t nat -N XRAY_IOT
 for net in {bypass_str}; do
@@ -407,14 +449,14 @@ iptables -I FORWARD 1 -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP
                 r#"#!/bin/sh
 killall xray 2>/dev/null || true
 
-iptables -t nat -D PREROUTING -i {iface} -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null || true
-iptables -t nat -D PREROUTING -i {iface} -p tcp -j XRAY_IOT 2>/dev/null || true
+iptables -t nat -D PREROUTING -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null || true
+iptables -t nat -D PREROUTING -i {primary_iface} -p tcp -j XRAY_IOT 2>/dev/null || true
 iptables -t nat -F XRAY_IOT 2>/dev/null || true
 iptables -t nat -X XRAY_IOT 2>/dev/null || true
 
-iptables -D INPUT -i {iface} -p tcp --dport 12345 -j ACCEPT 2>/dev/null || true
-iptables -D INPUT -i {iface} -p udp --dport 1053 -j ACCEPT 2>/dev/null || true
-iptables -D FORWARD -i {iface} -p udp --dport 443 -j DROP 2>/dev/null || true
+iptables -D INPUT -i {primary_iface} -p tcp --dport 12345 -j ACCEPT 2>/dev/null || true
+iptables -D INPUT -i {primary_iface} -p udp --dport 1053 -j ACCEPT 2>/dev/null || true
+iptables -D FORWARD -i {primary_iface} -p udp --dport 443 -j DROP 2>/dev/null || true
 "#
             );
 
@@ -422,8 +464,8 @@ iptables -D FORWARD -i {iface} -p udp --dport 443 -j DROP 2>/dev/null || true
                 r#"#!/bin/sh
 {base_dir}/stop.sh
 
-if [ ! -f {base_dir}/xray.gz ]; then
-    echo "ERROR: xray.gz missing — нажмите сначала 'Установить Xray (1 клик)'"
+if [ ! -x /tmp/xray ] && [ ! -f {base_dir}/xray.gz ]; then
+    echo "ERROR: xray missing — нажмите сначала 'Установить Xray (1 клик)'"
     exit 1
 fi
 if [ ! -f {base_dir}/config.json ]; then
@@ -445,28 +487,30 @@ for net in {bypass_str}; do
 done
 iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
 
-iptables -t nat -I PREROUTING 1 -i {iface} -p udp --dport 53 -j REDIRECT --to-ports 1053
-iptables -t nat -I PREROUTING 2 -i {iface} -p tcp -j XRAY_IOT
+iptables -t nat -I PREROUTING 1 -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053
+iptables -t nat -I PREROUTING 2 -i {primary_iface} -p tcp -j XRAY_IOT
 
-iptables -I INPUT 1 -i {iface} -p tcp --dport 12345 -j ACCEPT
-iptables -I INPUT 2 -i {iface} -p udp --dport 1053 -j ACCEPT
-iptables -I FORWARD 1 -i {iface} -p udp --dport 443 -j DROP
+iptables -I INPUT 1 -i {primary_iface} -p tcp --dport 12345 -j ACCEPT
+iptables -I INPUT 2 -i {primary_iface} -p udp --dport 1053 -j ACCEPT
+iptables -I FORWARD 1 -i {primary_iface} -p udp --dport 443 -j DROP
 "#
             );
             (stop, start)
         }
     };
 
-    run_ssh(cfg, &format!("mkdir -p {base_dir}")).await?;
+    run_ssh(cfg, &format!("mkdir -p '{base_dir}'")).await?;
     upload_bytes(cfg, &format!("{base_dir}/stop.sh"), stop_script.as_bytes()).await?;
     upload_bytes(cfg, &format!("{base_dir}/start.sh"), start_script.as_bytes()).await?;
-    run_ssh(cfg, &format!("chmod +x {base_dir}/start.sh {base_dir}/stop.sh")).await?;
+    run_ssh(cfg, &format!("chmod +x '{base_dir}/start.sh' '{base_dir}/stop.sh'")).await?;
     Ok(())
 }
 
-async fn detect_platform_and_dir(cfg: &RouterConfig) -> Result<(RouterPlatform, String)> {
+async fn detect_platform_and_dir(cfg: &RouterConfig) -> Result<(RouterPlatform, String, RouterStatus)> {
     let status = probe_router(cfg).await?;
-    Ok((RouterPlatform::from_tag(&status.platform), status.base_dir))
+    let plat = RouterPlatform::from_tag(&status.platform);
+    let base_dir = status.base_dir.clone();
+    Ok((plat, base_dir, status))
 }
 
 pub async fn deploy_config_and_start(
@@ -474,7 +518,8 @@ pub async fn deploy_config_and_start(
     primary: &ServerNode,
     backups: &[ServerNode],
 ) -> Result<String> {
-    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
+    let (plat, base_dir, status) = detect_platform_and_dir(cfg).await?;
+    let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
     let config_json = build_xray_config(primary, backups);
     let config_str = serde_json::to_string_pretty(&config_json)?;
 
@@ -484,7 +529,7 @@ pub async fn deploy_config_and_start(
     }
     let bypass_ips = resolve_server_ips(&nodes).await;
 
-    write_router_scripts(cfg, plat, &base_dir, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
@@ -509,8 +554,9 @@ pub async fn deploy_config_and_start(
     };
 
     Ok(format!(
-        "[{}] Применено! Основной: {}{}\n{}",
+        "[{}] Применено ({})! Основной: {}{}\n{}",
         plat.as_str(),
+        ifaces.join(", "),
         primary.name,
         backup_summary,
         out.trim()
@@ -518,7 +564,7 @@ pub async fn deploy_config_and_start(
 }
 
 pub async fn start_vpn(cfg: &RouterConfig) -> Result<String> {
-    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
+    let (plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
     let out = run_ssh(
         cfg,
         &format!("'{base_dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING')"),
@@ -531,7 +577,7 @@ pub async fn start_vpn(cfg: &RouterConfig) -> Result<String> {
 }
 
 pub async fn stop_vpn(cfg: &RouterConfig) -> Result<String> {
-    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
+    let (plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
     run_ssh(cfg, &format!("'{base_dir}/stop.sh'")).await?;
     Ok(format!(
         "[{}] VPN остановлен, маршрутизация возвращена в обычный режим.",
@@ -636,72 +682,6 @@ fn migrate_legacy_vless_outbounds(val: &mut serde_json::Value) {
     }
 }
 
-fn strip_geo_references(val: &mut serde_json::Value) {
-    let is_geo = |s: &str| s.starts_with("geosite:") || s.starts_with("geoip:");
-
-    if let Some(servers) = val
-        .get_mut("dns")
-        .and_then(|d| d.get_mut("servers"))
-        .and_then(|s| s.as_array_mut())
-    {
-        for srv in servers {
-            if let Some(domains) = srv.get_mut("domains").and_then(|d| d.as_array_mut()) {
-                domains.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
-            }
-        }
-    }
-
-    if let Some(rules) = val
-        .get_mut("routing")
-        .and_then(|r| r.get_mut("rules"))
-        .and_then(|r| r.as_array_mut())
-    {
-        rules.retain_mut(|rule| {
-            let had_domain = rule.get("domain").is_some();
-            let had_ip = rule.get("ip").is_some();
-            if let Some(doms) = rule.get_mut("domain").and_then(|d| d.as_array_mut()) {
-                doms.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
-            }
-            if let Some(ips) = rule.get_mut("ip").and_then(|d| d.as_array_mut()) {
-                ips.retain(|item| item.as_str().map(|s| !is_geo(s)).unwrap_or(true));
-            }
-            let empty_dom = rule
-                .get("domain")
-                .and_then(|d| d.as_array())
-                .map(|a| a.is_empty())
-                .unwrap_or(false);
-            let empty_ip = rule
-                .get("ip")
-                .and_then(|d| d.as_array())
-                .map(|a| a.is_empty())
-                .unwrap_or(false);
-            if empty_dom {
-                if let Some(obj) = rule.as_object_mut() {
-                    obj.remove("domain");
-                }
-            }
-            if empty_ip {
-                if let Some(obj) = rule.as_object_mut() {
-                    obj.remove("ip");
-                }
-            }
-            // Drop rule only if it lost all of its domain/ip matchers and has no other matcher
-            let lost_all = (had_domain && empty_dom && !had_ip)
-                || (had_ip && empty_ip && !had_domain)
-                || (had_domain && empty_dom && had_ip && empty_ip);
-            if lost_all {
-                let has_other = rule.get("inboundTag").is_some()
-                    || rule.get("port").is_some()
-                    || rule.get("protocol").is_some()
-                    || rule.get("network").is_some();
-                has_other
-            } else {
-                true
-            }
-        });
-    }
-}
-
 pub async fn deploy_custom_json(
     cfg: &RouterConfig,
     raw_json: &str,
@@ -718,55 +698,140 @@ pub async fn deploy_custom_json(
 
     if adapt_inbounds {
         migrate_legacy_vless_outbounds(&mut parsed);
-        strip_geo_references(&mut parsed);
 
-        if let Some(obj) = parsed.as_object_mut() {
-            obj.insert(
-                "log".into(),
+        // Extract only real proxy outbounds (drop client loopback/blackhole/dns/freedom boilerplate)
+        let mut proxy_outbounds: Vec<serde_json::Value> = parsed
+            .get("outbounds")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|ob| {
+                let proto = ob
+                    .get("protocol")
+                    .and_then(|p| p.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                !matches!(proto.as_str(), "freedom" | "blackhole" | "dns" | "loopback" | "")
+            })
+            .collect();
+
+        if proxy_outbounds.is_empty() {
+            return Err(anyhow!(
+                "В JSON не найдено ни одного прокси-outbound (vless/vmess/trojan/shadowsocks)"
+            ));
+        }
+
+        // Assign clean sequential tags proxy-1, proxy-2, ...
+        for (idx, ob) in proxy_outbounds.iter_mut().enumerate() {
+            if let Some(m) = ob.as_object_mut() {
+                m.insert("tag".into(), serde_json::json!(format!("proxy-{}", idx + 1)));
+            }
+        }
+
+        let mut clean_root = serde_json::Map::new();
+        clean_root.insert(
+            "log".into(),
+            serde_json::json!({
+                "access": "none",
+                "loglevel": "warning"
+            }),
+        );
+        clean_root.insert(
+            "inbounds".into(),
+            serde_json::json!([
+                {
+                    "tag": "tproxy-tcp",
+                    "listen": "0.0.0.0",
+                    "port": 12345,
+                    "protocol": "dokodemo-door",
+                    "settings": {
+                        "network": "tcp",
+                        "followRedirect": true
+                    },
+                    "sniffing": {
+                        "enabled": true,
+                        "destOverride": ["http", "tls"]
+                    }
+                },
+                {
+                    "tag": "dns-udp",
+                    "listen": "0.0.0.0",
+                    "port": 1053,
+                    "protocol": "dokodemo-door",
+                    "settings": {
+                        "address": "1.1.1.1",
+                        "port": 53,
+                        "network": "udp"
+                    }
+                }
+            ]),
+        );
+
+        let ob_count = proxy_outbounds.len();
+        clean_root.insert("outbounds".into(), serde_json::Value::Array(proxy_outbounds));
+
+        if ob_count > 1 {
+            let costs: Vec<serde_json::Value> = (0..ob_count)
+                .map(|i| {
+                    serde_json::json!({
+                        "regexp": false,
+                        "match": format!("proxy-{}", i + 1),
+                        "value": if i == 0 { 0.1 } else { i as f64 }
+                    })
+                })
+                .collect();
+
+            clean_root.insert(
+                "observatory".into(),
                 serde_json::json!({
-                    "access": "none",
-                    "loglevel": "warning"
+                    "subjectSelector": ["proxy-"],
+                    "probeUrl": "https://www.gstatic.com/generate_204",
+                    "probeInterval": "30s",
+                    "enableConcurrency": true
                 }),
             );
-            obj.insert(
-                "inbounds".into(),
-                serde_json::json!([
-                    {
-                        "tag": "tproxy-tcp",
-                        "listen": "0.0.0.0",
-                        "port": 12345,
-                        "protocol": "dokodemo-door",
-                        "settings": {
-                            "network": "tcp",
-                            "followRedirect": true
-                        },
-                        "sniffing": {
-                            "enabled": true,
-                            "destOverride": ["http", "tls"]
+            clean_root.insert(
+                "routing".into(),
+                serde_json::json!({
+                    "balancers": [
+                        {
+                            "tag": "vpn-balancer",
+                            "selector": ["proxy-"],
+                            "fallbackTag": "proxy-1",
+                            "strategy": {
+                                "type": "leastLoad",
+                                "settings": {
+                                    "expected": 1,
+                                    "maxRTT": "2000ms",
+                                    "tolerance": 0.1,
+                                    "baselines": ["150ms", "500ms", "1200ms"],
+                                    "costs": costs
+                                }
+                            }
                         }
-                    },
-                    {
-                        "tag": "dns-udp",
-                        "listen": "0.0.0.0",
-                        "port": 1053,
-                        "protocol": "dokodemo-door",
-                        "settings": {
-                            "address": "1.1.1.1",
-                            "port": 53,
-                            "network": "udp"
+                    ],
+                    "rules": [
+                        {
+                            "type": "field",
+                            "inboundTag": ["tproxy-tcp", "dns-udp"],
+                            "balancerTag": "vpn-balancer"
                         }
-                    }
-                ]),
+                    ]
+                }),
             );
         }
+
+        parsed = serde_json::Value::Object(clean_root);
     }
 
     let bypass_ips = resolve_host_pairs(&host_pairs).await;
 
-    let (plat, base_dir) = detect_platform_and_dir(cfg).await?;
+    let (plat, base_dir, status) = detect_platform_and_dir(cfg).await?;
+    let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
     let config_str = serde_json::to_string_pretty(&parsed)?;
 
-    write_router_scripts(cfg, plat, &base_dir, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
@@ -780,10 +845,11 @@ pub async fn deploy_custom_json(
     }
 
     Ok(format!(
-        "[{}] Пользовательский JSON-конфиг применён! Исключено IP из NAT: {}{}\n{}",
+        "[{}] JSON-конфиг применён ({})! Исключено IP из NAT: {}{}\n{}",
         plat.as_str(),
+        ifaces.join(", "),
         bypass_ips.len(),
-        if adapt_inbounds { " (адаптировано под Xray 26 + роутер)" } else { " (raw JSON)" },
+        if adapt_inbounds { " (лёгкий роутерный режим)" } else { " (raw JSON)" },
         out.trim()
     ))
 }
