@@ -1,3 +1,4 @@
+mod cli;
 mod models;
 mod router;
 mod ssh;
@@ -22,8 +23,8 @@ use crate::models::{AppState, RouterConfig, Subscription};
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 
-struct SharedState {
-    data: RwLock<AppState>,
+pub(crate) struct SharedState {
+    pub(crate) data: RwLock<AppState>,
     state_path: PathBuf,
 }
 
@@ -44,7 +45,7 @@ impl SharedState {
         }
     }
 
-    async fn save(&self) {
+    pub(crate) async fn save(&self) {
         let guard = self.data.read().await;
         if let Ok(json) = serde_json::to_string_pretty(&*guard) {
             let _ = std::fs::write(&self.state_path, json);
@@ -465,7 +466,7 @@ fn expected_release_asset() -> &'static str {
     }
 }
 
-async fn fetch_latest_release() -> anyhow::Result<(String, String, Option<String>)> {
+pub(crate) async fn fetch_latest_release() -> anyhow::Result<(String, String, Option<String>)> {
     let client = reqwest::Client::builder()
         .user_agent("router-xray-panel")
         .timeout(std::time::Duration::from_secs(10))
@@ -689,7 +690,7 @@ struct PingResult {
     ok: bool,
 }
 
-async fn tcp_ping(address: String, port: u16) -> Option<u64> {
+pub(crate) async fn tcp_ping(address: String, port: u16) -> Option<u64> {
     let start = std::time::Instant::now();
     let res = tokio::time::timeout(
         std::time::Duration::from_millis(2500),
@@ -774,6 +775,11 @@ async fn main() {
     }
 
     let shared = Arc::new(SharedState::load());
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if cli::run_cli_args(shared.clone(), &args).await {
+        return;
+    }
 
     let app = Router::new()
         .route("/", get(serve_index))

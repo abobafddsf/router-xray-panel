@@ -1,0 +1,7 @@
+@echo off
+chcp 65001 >nul
+set "EXE=%~dp0router-xray-panel-windows-x64.exe"
+if not exist "%EXE%" set "EXE=%~dp0router-xray-panel.exe"
+if not exist "%EXE%" set "EXE=%~dp0..\target\release\router-xray-panel.exe"
+"%EXE%" zapret-start general_alt
+pause
