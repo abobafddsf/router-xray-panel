@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::net::IpAddr;
 
-use crate::models::{DiagIssue, DiagReport, RouterConfig, RouterStatus, ServerNode, WifiInterfaceInfo};
+use crate::models::{ClientDevice, DiagIssue, DiagReport, RouterConfig, RouterStatus, ServerNode, WifiInterfaceInfo};
 use crate::ssh::{run_ssh, upload_bytes};
-use crate::vless::{build_xray_config, ru_direct_domains};
+use crate::vless::{build_direct_domains, build_xray_config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouterPlatform {
@@ -306,7 +306,7 @@ pub async fn install_xray_on_router(cfg: &RouterConfig) -> Result<String> {
     };
 
     let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
-    write_router_scripts(cfg, plat, &base_dir, &ifaces, &[]).await?;
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &[], &[]).await?;
 
     let ram_note = if base_dir.starts_with("/tmp") {
         "\n⚠️ На роутере мало места во флеш-памяти (/jffs), поэтому Xray распакован прямо в ОЗУ (/tmp/xray, архив удалён для экономии +13 МБ RAM). Работает до перезагрузки; для постоянного хранения подключите USB-флешку."
@@ -367,6 +367,7 @@ pub async fn write_router_scripts(
     base_dir: &str,
     ifaces: &[String],
     bypass_ips: &[String],
+    bypass_macs: &[String],
 ) -> Result<()> {
     let primary_iface = ifaces
         .first()
@@ -424,6 +425,14 @@ while iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DRO
                 .collect::<Vec<_>>()
                 .join("\n");
 
+            let mac_bypass_rules: String = bypass_macs
+                .iter()
+                .map(|m| m.trim().to_string())
+                .filter(|m| m.len() == 17 && m.contains(':'))
+                .map(|m| format!("iptables -t nat -I XRAY_IOT 1 -m mac --mac-source {m} -j RETURN 2>/dev/null || true"))
+                .collect::<Vec<_>>()
+                .join("\n");
+
             let start = format!(
                 r#"#!/bin/sh
 {base_dir}/stop.sh
@@ -458,6 +467,7 @@ iptables -t nat -N XRAY_IOT
 for net in {bypass_str}; do
     iptables -t nat -A XRAY_IOT -d "$net" -j RETURN
 done
+{mac_bypass_rules}
 iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
 
 iptables -t nat -I PREROUTING 1 -m mark --mark 0x4800/0x4800 -p udp --dport 53 -j REDIRECT --to-ports 1053
@@ -543,10 +553,13 @@ pub async fn deploy_config_and_start(
     cfg: &RouterConfig,
     primary: &ServerNode,
     backups: &[ServerNode],
+    bypass_ru: bool,
+    custom_domains: &[String],
+    bypass_macs: &[String],
 ) -> Result<String> {
     let (plat, base_dir, status) = detect_platform_and_dir(cfg).await?;
     let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
-    let config_json = build_xray_config(primary, backups);
+    let config_json = build_xray_config(primary, backups, bypass_ru, custom_domains);
     let config_str = serde_json::to_string_pretty(&config_json)?;
 
     let mut nodes: Vec<&ServerNode> = vec![primary];
@@ -555,7 +568,7 @@ pub async fn deploy_config_and_start(
     }
     let bypass_ips = resolve_server_ips(&nodes).await;
 
-    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips, bypass_macs).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
@@ -712,6 +725,9 @@ pub async fn deploy_custom_json(
     cfg: &RouterConfig,
     raw_json: &str,
     adapt_inbounds: bool,
+    bypass_ru: bool,
+    custom_domains: &[String],
+    bypass_macs: &[String],
 ) -> Result<String> {
     let cleaned = raw_json.trim_start_matches('\u{feff}').trim();
     let mut parsed: serde_json::Value =
@@ -790,6 +806,15 @@ pub async fn deploy_custom_json(
                         "port": 53,
                         "network": "udp"
                     }
+                },
+                {
+                    "tag": "socks-local",
+                    "listen": "127.0.0.1",
+                    "port": 10808,
+                    "protocol": "socks",
+                    "settings": {
+                        "udp": false
+                    }
                 }
             ]),
         );
@@ -801,12 +826,16 @@ pub async fn deploy_custom_json(
         }));
         clean_root.insert("outbounds".into(), serde_json::Value::Array(proxy_outbounds));
 
-        let ru_rule = serde_json::json!({
-            "type": "field",
-            "inboundTag": ["tproxy-tcp"],
-            "domain": ru_direct_domains(),
-            "outboundTag": "direct"
-        });
+        let direct_domains = build_direct_domains(bypass_ru, custom_domains);
+        let mut rules: Vec<serde_json::Value> = Vec::new();
+        if !direct_domains.is_empty() {
+            rules.push(serde_json::json!({
+                "type": "field",
+                "inboundTag": ["tproxy-tcp"],
+                "domain": direct_domains,
+                "outboundTag": "direct"
+            }));
+        }
 
         if ob_count > 1 {
             let costs: Vec<serde_json::Value> = (0..ob_count)
@@ -818,6 +847,12 @@ pub async fn deploy_custom_json(
                     })
                 })
                 .collect();
+
+            rules.push(serde_json::json!({
+                "type": "field",
+                "inboundTag": ["tproxy-tcp", "dns-udp", "socks-local"],
+                "balancerTag": "vpn-balancer"
+            }));
 
             clean_root.insert(
                 "observatory".into(),
@@ -849,29 +884,20 @@ pub async fn deploy_custom_json(
                             }
                         }
                     ],
-                    "rules": [
-                        ru_rule,
-                        {
-                            "type": "field",
-                            "inboundTag": ["tproxy-tcp", "dns-udp"],
-                            "balancerTag": "vpn-balancer"
-                        }
-                    ]
+                    "rules": rules
                 }),
             );
         } else {
+            rules.push(serde_json::json!({
+                "type": "field",
+                "inboundTag": ["tproxy-tcp", "dns-udp", "socks-local"],
+                "outboundTag": "proxy-1"
+            }));
             clean_root.insert(
                 "routing".into(),
                 serde_json::json!({
                     "domainStrategy": "AsIs",
-                    "rules": [
-                        ru_rule,
-                        {
-                            "type": "field",
-                            "inboundTag": ["tproxy-tcp", "dns-udp"],
-                            "outboundTag": "proxy-1"
-                        }
-                    ]
+                    "rules": rules
                 }),
             );
         }
@@ -885,7 +911,7 @@ pub async fn deploy_custom_json(
     let ifaces = matching_asus_ifaces(&status, &cfg.wifi_interface);
     let config_str = serde_json::to_string_pretty(&parsed)?;
 
-    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips).await?;
+    write_router_scripts(cfg, plat, &base_dir, &ifaces, &bypass_ips, bypass_macs).await?;
     upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
 
     let out = run_ssh(
@@ -1120,4 +1146,142 @@ echo "RULES_CLEARED"
         }
         other => Err(anyhow!("Неизвестное действие фикса: {other}")),
     }
+}
+
+pub async fn list_router_clients(cfg: &RouterConfig) -> Result<Vec<ClientDevice>> {
+    let cmd = r#"
+for f in /var/lib/misc/dnsmasq.leases /tmp/dhcp.leases /tmp/var/lib/misc/dnsmasq.leases; do
+    if [ -f "$f" ]; then
+        awk '{print $2 "|" $3 "|" $4}' "$f"
+        break
+    fi
+done
+"#;
+    let out = run_ssh(cfg, cmd).await?;
+    let mut clients = Vec::new();
+    for line in out.lines() {
+        let parts: Vec<&str> = line.trim().split('|').collect();
+        if parts.len() >= 3 {
+            let mac = parts[0].trim().to_uppercase();
+            let ip = parts[1].trim().to_string();
+            let hostname = parts[2].trim().to_string();
+            if mac.len() == 17 && !ip.is_empty() {
+                clients.push(ClientDevice {
+                    ip,
+                    mac,
+                    hostname: if hostname == "*" || hostname.is_empty() {
+                        "Устройство".to_string()
+                    } else {
+                        hostname
+                    },
+                });
+            }
+        }
+    }
+    Ok(clients)
+}
+
+pub async fn configure_autostart(cfg: &RouterConfig, enable: bool) -> Result<String> {
+    let (plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
+    match plat {
+        RouterPlatform::OpenWrt => {
+            if enable {
+                let init = format!(
+                    "#!/bin/sh /etc/rc.common\nSTART=99\nstart() {{\n  '{base_dir}/start.sh' &\n}}\nstop() {{\n  '{base_dir}/stop.sh'\n}}\n"
+                );
+                upload_bytes(cfg, "/etc/init.d/xray-panel", init.as_bytes()).await?;
+                run_ssh(cfg, "chmod +x /etc/init.d/xray-panel && /etc/init.d/xray-panel enable").await?;
+                Ok("[OpenWrt] Автозапуск включён (/etc/init.d/xray-panel)!".into())
+            } else {
+                run_ssh(cfg, "/etc/init.d/xray-panel disable 2>/dev/null || true; rm -f /etc/init.d/xray-panel").await?;
+                Ok("[OpenWrt] Автозапуск отключён.".into())
+            }
+        }
+        RouterPlatform::Keenetic => {
+            if enable {
+                let init = format!(
+                    "#!/bin/sh\ncase \"$1\" in\n  start) '{base_dir}/start.sh' ;;\n  stop) '{base_dir}/stop.sh' ;;\nesac\n"
+                );
+                upload_bytes(cfg, "/opt/etc/init.d/S99xray-panel", init.as_bytes()).await?;
+                run_ssh(cfg, "chmod +x /opt/etc/init.d/S99xray-panel").await?;
+                Ok("[Keenetic] Автозапуск включён (/opt/etc/init.d/S99xray-panel)!".into())
+            } else {
+                run_ssh(cfg, "rm -f /opt/etc/init.d/S99xray-panel").await?;
+                Ok("[Keenetic] Автозапуск отключён.".into())
+            }
+        }
+        RouterPlatform::Asuswrt => {
+            if enable {
+                let cmd = format!(
+                    "nvram set script_usbmount='{base_dir}/start.sh' && nvram commit && mkdir -p /jffs/scripts && printf '#!/bin/sh\\nsleep 15\\n{base_dir}/start.sh &\\n' > /jffs/scripts/services-start && chmod +x /jffs/scripts/services-start"
+                );
+                run_ssh(cfg, &cmd).await?;
+                Ok(format!(
+                    "[ASUSWRT] Автозапуск настроен (script_usbmount={base_dir}/start.sh + /jffs/scripts/services-start).\nНа стоковой прошивке ASUS для срабатывания после ребута должна быть вставлена любая USB-флешка; на Merlin работает и без флешки."
+                ))
+            } else {
+                run_ssh(cfg, "nvram set script_usbmount='' && nvram commit && rm -f /jffs/scripts/services-start").await?;
+                Ok("[ASUSWRT] Автозапуск отключён.".into())
+            }
+        }
+    }
+}
+
+pub async fn get_router_speed_sample(cfg: &RouterConfig) -> Result<serde_json::Value> {
+    let cmd = r#"
+WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')
+if [ -n "$WAN_IF" ]; then
+    awk -v dev="${WAN_IF}:" '$1==dev {print "WAN_RX="$2"\nWAN_TX="$10}' /proc/net/dev 2>/dev/null
+fi
+VPN_B=$(ebtables -t broute -L --Lc 2>/dev/null | grep '0x4800' | awk -F'bcnt = ' '{sum += $2} END {print int(sum)}')
+echo "VPN_BYTES=${VPN_B:-0}"
+"#;
+    let out = run_ssh(cfg, cmd).await?;
+    let mut wan_rx = 0u64;
+    let mut wan_tx = 0u64;
+    let mut vpn_bytes = 0u64;
+    for line in out.lines() {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("WAN_RX=") { wan_rx = v.parse().unwrap_or(0); }
+        else if let Some(v) = t.strip_prefix("WAN_TX=") { wan_tx = v.parse().unwrap_or(0); }
+        else if let Some(v) = t.strip_prefix("VPN_BYTES=") { vpn_bytes = v.parse().unwrap_or(0); }
+    }
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Ok(serde_json::json!({
+        "wan_rx": wan_rx,
+        "wan_tx": wan_tx,
+        "vpn_bytes": vpn_bytes,
+        "ts_ms": ts_ms
+    }))
+}
+
+pub async fn check_router_ip(cfg: &RouterConfig) -> Result<serde_json::Value> {
+    let cmd = r#"
+VPN_JSON=$(curl -s --max-time 8 --socks5 127.0.0.1:10808 http://ip-api.com/json 2>/dev/null || true)
+WAN_JSON=$(curl -s --max-time 6 http://ip-api.com/json 2>/dev/null || true)
+echo "===VPN==="
+echo "$VPN_JSON"
+echo "===WAN==="
+echo "$WAN_JSON"
+"#;
+    let out = run_ssh(cfg, cmd).await?;
+    let mut vpn_str = String::new();
+    let mut wan_str = String::new();
+    let mut sec = "";
+    for line in out.lines() {
+        let t = line.trim();
+        if t == "===VPN===" { sec = "vpn"; continue; }
+        if t == "===WAN===" { sec = "wan"; continue; }
+        if sec == "vpn" { vpn_str.push_str(line); }
+        else if sec == "wan" { wan_str.push_str(line); }
+    }
+    let vpn_val: serde_json::Value = serde_json::from_str(vpn_str.trim()).unwrap_or(serde_json::json!(null));
+    let wan_val: serde_json::Value = serde_json::from_str(wan_str.trim()).unwrap_or(serde_json::json!(null));
+    Ok(serde_json::json!({
+        "vpn": vpn_val,
+        "wan": wan_val
+    }))
 }

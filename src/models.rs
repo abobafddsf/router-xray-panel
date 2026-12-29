@@ -52,7 +52,11 @@ pub struct Subscription {
     pub server_count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
     pub router: RouterConfig,
     pub subscriptions: Vec<Subscription>,
@@ -60,6 +64,34 @@ pub struct AppState {
     pub primary_server_id: Option<String>,
     #[serde(default)]
     pub backup_server_ids: Vec<String>,
+    #[serde(default = "default_true")]
+    pub bypass_ru_default: bool,
+    #[serde(default)]
+    pub custom_direct_domains: Vec<String>,
+    #[serde(default)]
+    pub bypass_macs: Vec<String>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            router: RouterConfig::default(),
+            subscriptions: Vec::new(),
+            servers: Vec::new(),
+            primary_server_id: None,
+            backup_server_ids: Vec::new(),
+            bypass_ru_default: true,
+            custom_direct_domains: Vec::new(),
+            bypass_macs: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientDevice {
+    pub ip: String,
+    pub mac: String,
+    pub hostname: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

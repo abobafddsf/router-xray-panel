@@ -239,7 +239,32 @@ pub fn ru_direct_domains() -> Vec<&'static str> {
     ]
 }
 
-pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value {
+pub fn build_direct_domains(bypass_ru: bool, custom_domains: &[String]) -> Vec<String> {
+    let mut list: Vec<String> = if bypass_ru {
+        ru_direct_domains().into_iter().map(String::from).collect()
+    } else {
+        Vec::new()
+    };
+    for raw in custom_domains {
+        let d = raw.trim();
+        if d.is_empty() {
+            continue;
+        }
+        if d.starts_with("domain:") || d.starts_with("full:") || d.starts_with("regexp:") {
+            list.push(d.to_string());
+        } else {
+            list.push(format!("domain:{d}"));
+        }
+    }
+    list
+}
+
+pub fn build_xray_config(
+    primary: &ServerNode,
+    backups: &[ServerNode],
+    bypass_ru: bool,
+    custom_domains: &[String],
+) -> Value {
     let mut outbounds = vec![build_vless_outbound(primary, "primary")];
     for (idx, b) in backups.iter().enumerate() {
         outbounds.push(build_vless_outbound(b, &format!("backup-{}", idx + 1)));
@@ -284,17 +309,30 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
                     "port": 53,
                     "network": "udp"
                 }
+            },
+            {
+                "tag": "socks-local",
+                "listen": "127.0.0.1",
+                "port": 10808,
+                "protocol": "socks",
+                "settings": {
+                    "udp": false
+                }
             }
         ]),
     );
     root.insert("outbounds".into(), Value::Array(outbounds));
 
-    let ru_rule = json!({
-        "type": "field",
-        "inboundTag": ["tproxy-tcp"],
-        "domain": ru_direct_domains(),
-        "outboundTag": "direct"
-    });
+    let direct_domains = build_direct_domains(bypass_ru, custom_domains);
+    let mut rules: Vec<Value> = Vec::new();
+    if !direct_domains.is_empty() {
+        rules.push(json!({
+            "type": "field",
+            "inboundTag": ["tproxy-tcp"],
+            "domain": direct_domains,
+            "outboundTag": "direct"
+        }));
+    }
 
     if !backups.is_empty() {
         let mut costs = vec![json!({
@@ -309,6 +347,12 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
                 "value": (idx + 1) as f64
             }));
         }
+
+        rules.push(json!({
+            "type": "field",
+            "inboundTag": ["tproxy-tcp", "dns-udp", "socks-local"],
+            "balancerTag": "vpn-balancer"
+        }));
 
         root.insert(
             "observatory".into(),
@@ -340,29 +384,20 @@ pub fn build_xray_config(primary: &ServerNode, backups: &[ServerNode]) -> Value 
                         }
                     }
                 ],
-                "rules": [
-                    ru_rule,
-                    {
-                        "type": "field",
-                        "inboundTag": ["tproxy-tcp", "dns-udp"],
-                        "balancerTag": "vpn-balancer"
-                    }
-                ]
+                "rules": rules
             }),
         );
     } else {
+        rules.push(json!({
+            "type": "field",
+            "inboundTag": ["tproxy-tcp", "dns-udp", "socks-local"],
+            "outboundTag": "primary"
+        }));
         root.insert(
             "routing".into(),
             json!({
                 "domainStrategy": "AsIs",
-                "rules": [
-                    ru_rule,
-                    {
-                        "type": "field",
-                        "inboundTag": ["tproxy-tcp", "dns-udp"],
-                        "outboundTag": "primary"
-                    }
-                ]
+                "rules": rules
             }),
         );
     }

@@ -284,7 +284,7 @@ async fn deploy_api(
     State(st): State<Arc<SharedState>>,
     Json(req): Json<DeployReq>,
 ) -> impl IntoResponse {
-    let (cfg, primary, backups) = {
+    let (cfg, primary, backups, bypass_ru, custom_domains, bypass_macs) = {
         let mut data = st.data.write().await;
         let primary = data
             .servers
@@ -310,7 +310,14 @@ async fn deploy_api(
             data.primary_server_id = Some(req.primary_id.clone());
             data.backup_server_ids = clean_ids;
         }
-        (data.router.clone(), primary, backups)
+        (
+            data.router.clone(),
+            primary,
+            backups,
+            data.bypass_ru_default,
+            data.custom_direct_domains.clone(),
+            data.bypass_macs.clone(),
+        )
     };
     st.save().await;
 
@@ -318,7 +325,16 @@ async fn deploy_api(
         return api_err("Основной сервер не найден");
     };
 
-    match router::deploy_config_and_start(&cfg, &primary, &backups).await {
+    match router::deploy_config_and_start(
+        &cfg,
+        &primary,
+        &backups,
+        bypass_ru,
+        &custom_domains,
+        &bypass_macs,
+    )
+    .await
+    {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
         Err(e) => api_err(e),
     }
@@ -339,11 +355,153 @@ async fn deploy_json_api(
     State(st): State<Arc<SharedState>>,
     Json(req): Json<DeployJsonReq>,
 ) -> impl IntoResponse {
-    let cfg = st.data.read().await.router.clone();
-    match router::deploy_custom_json(&cfg, &req.json, req.adapt_inbounds).await {
+    let (cfg, bypass_ru, custom_domains, bypass_macs) = {
+        let d = st.data.read().await;
+        (
+            d.router.clone(),
+            d.bypass_ru_default,
+            d.custom_direct_domains.clone(),
+            d.bypass_macs.clone(),
+        )
+    };
+    match router::deploy_custom_json(
+        &cfg,
+        &req.json,
+        req.adapt_inbounds,
+        bypass_ru,
+        &custom_domains,
+        &bypass_macs,
+    )
+    .await
+    {
         Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
         Err(e) => api_err(e),
     }
+}
+
+#[derive(Deserialize)]
+struct SplitTunnelReq {
+    bypass_ru_default: bool,
+    custom_direct_domains: Vec<String>,
+    bypass_macs: Vec<String>,
+}
+
+async fn save_split_tunnel_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<SplitTunnelReq>,
+) -> impl IntoResponse {
+    {
+        let mut data = st.data.write().await;
+        data.bypass_ru_default = req.bypass_ru_default;
+        data.custom_direct_domains = req
+            .custom_direct_domains
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        data.bypass_macs = req
+            .bypass_macs
+            .into_iter()
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    st.save().await;
+    Json(json!({ "ok": true, "message": "Правила исключений сохранены! Нажмите «Применить на роутер» для активации." }))
+}
+
+async fn list_clients_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::list_router_clients(&cfg).await {
+        Ok(clients) => (StatusCode::OK, Json(json!({ "ok": true, "clients": clients }))),
+        Err(e) => api_err(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct AutostartReq {
+    enable: bool,
+}
+
+async fn autostart_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<AutostartReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::configure_autostart(&cfg, req.enable).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn speed_sample_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::get_router_speed_sample(&cfg).await {
+        Ok(sample) => (StatusCode::OK, Json(json!({ "ok": true, "sample": sample }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn check_ip_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::check_router_ip(&cfg).await {
+        Ok(info) => (StatusCode::OK, Json(json!({ "ok": true, "info": info }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn update_check_api() -> impl IntoResponse {
+    let current = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::builder()
+        .user_agent("router-xray-panel")
+        .timeout(std::time::Duration::from_secs(6))
+        .build();
+    let Ok(client) = client else {
+        return Json(json!({ "ok": true, "current": current, "has_update": false }));
+    };
+    let resp = client
+        .get("https://api.github.com/repos/abobafddsf/router-xray-panel/releases/latest")
+        .send()
+        .await;
+    let Ok(resp) = resp else {
+        return Json(json!({ "ok": true, "current": current, "has_update": false }));
+    };
+    let Ok(val) = resp.json::<serde_json::Value>().await else {
+        return Json(json!({ "ok": true, "current": current, "has_update": false }));
+    };
+    let tag = val["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
+    let url = val["html_url"].as_str().unwrap_or("");
+    let has_update = !tag.is_empty() && tag != current;
+    Json(json!({
+        "ok": true,
+        "current": current,
+        "latest": tag,
+        "has_update": has_update,
+        "release_url": url
+    }))
+}
+
+async fn export_backup_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let mut data = st.data.read().await.clone();
+    // Do not leak SSH password in exported backup by default
+    data.router.password = String::new();
+    Json(json!({ "ok": true, "backup": data }))
+}
+
+async fn import_backup_api(
+    State(st): State<Arc<SharedState>>,
+    Json(incoming): Json<AppState>,
+) -> impl IntoResponse {
+    {
+        let mut data = st.data.write().await;
+        let keep_pass = data.router.password.clone();
+        *data = incoming;
+        if data.router.password.is_empty() {
+            data.router.password = keep_pass;
+        }
+    }
+    st.save().await;
+    Json(json!({ "ok": true, "message": "Бэкап успешно импортирован!" }))
 }
 
 async fn zapret_install_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
@@ -485,6 +643,14 @@ async fn main() {
         .route("/api/router/stop", post(stop_vpn_api))
         .route("/api/router/diagnose", post(diagnose_router_api))
         .route("/api/router/fix", post(fix_router_api))
+        .route("/api/router/clients", post(list_clients_api))
+        .route("/api/router/autostart", post(autostart_api))
+        .route("/api/router/speed", post(speed_sample_api))
+        .route("/api/router/check-ip", post(check_ip_api))
+        .route("/api/split-tunnel", post(save_split_tunnel_api))
+        .route("/api/update-check", get(update_check_api))
+        .route("/api/backup/export", get(export_backup_api))
+        .route("/api/backup/import", post(import_backup_api))
         .route("/api/subscriptions", post(add_subscription_api))
         .route("/api/subscriptions/:id/refresh", post(refresh_subscription_api))
         .route("/api/subscriptions/:id", delete(delete_subscription_api))
