@@ -89,3 +89,33 @@ pub struct RouterStatus {
     pub nat_packets: String,
     pub raw_info: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiagIssue {
+    pub severity: String, // "err" | "warn" | "ok"
+    pub title: String,
+    pub description: String,
+    pub fix_action: Option<String>,
+    pub fix_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiagReport {
+    pub platform: String,
+    pub arch: String,
+    pub ram_free_mb: u64,
+    pub ram_total_mb: u64,
+    pub tmp_free_mb: u64,
+    pub jffs_free_mb: u64,
+    pub xray_running: bool,
+    pub watchdog_running: bool,
+    pub zapret_running: bool,
+    pub oom_count: u64,
+    pub ebt_rules: u64,
+    pub nat_rules: u64,
+    pub ebt_packets: u64,
+    pub issues: Vec<DiagIssue>,
+    pub xray_log: String,
+    pub zapret_log: String,
+    pub kernel_oom_log: String,
+}

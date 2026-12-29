@@ -112,6 +112,30 @@ async fn stop_vpn_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
     }
 }
 
+async fn diagnose_router_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::diagnose_router(&cfg).await {
+        Ok(report) => (StatusCode::OK, Json(json!({ "ok": true, "report": report }))),
+        Err(e) => api_err(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct FixReq {
+    action: String,
+}
+
+async fn fix_router_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<FixReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::run_auto_fix(&cfg, &req.action).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
 #[derive(Deserialize)]
 struct AddSubReq {
     name: Option<String>,
@@ -459,6 +483,8 @@ async fn main() {
         .route("/api/router/install", post(install_xray_api))
         .route("/api/router/start", post(start_vpn_api))
         .route("/api/router/stop", post(stop_vpn_api))
+        .route("/api/router/diagnose", post(diagnose_router_api))
+        .route("/api/router/fix", post(fix_router_api))
         .route("/api/subscriptions", post(add_subscription_api))
         .route("/api/subscriptions/:id/refresh", post(refresh_subscription_api))
         .route("/api/subscriptions/:id", delete(delete_subscription_api))

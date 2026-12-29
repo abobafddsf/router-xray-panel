@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::net::IpAddr;
 
-use crate::models::{RouterConfig, RouterStatus, ServerNode, WifiInterfaceInfo};
+use crate::models::{DiagIssue, DiagReport, RouterConfig, RouterStatus, ServerNode, WifiInterfaceInfo};
 use crate::ssh::{run_ssh, upload_bytes};
 use crate::vless::{build_xray_config, ru_direct_domains};
 
@@ -906,4 +906,218 @@ pub async fn deploy_custom_json(
         if adapt_inbounds { " (лёгкий роутерный режим)" } else { " (raw JSON)" },
         out.trim()
     ))
+}
+
+pub async fn diagnose_router(cfg: &RouterConfig) -> Result<DiagReport> {
+    let status = probe_router(cfg).await?;
+    let cmd = r#"
+RAM_TOTAL=$(free 2>/dev/null | awk '/Mem:/ {print int($2/1024)}')
+RAM_FREE=$(free 2>/dev/null | awk '/-\/\+ buffers\/cache:/ {print int($4/1024)}')
+[ -z "$RAM_FREE" ] && RAM_FREE=$(free 2>/dev/null | awk '/Mem:/ {print int($4/1024)}')
+TMP_FREE=$(df -m /tmp 2>/dev/null | awk 'NR==2{print int($4)}')
+JFFS_FREE=$(df -m /jffs 2>/dev/null | awk 'NR==2{print int($4)}')
+WD_RUN=$([ -f /tmp/xray_wd.pid ] && kill -0 $(cat /tmp/xray_wd.pid) 2>/dev/null && echo 1 || echo 0)
+EBT_CNT=$(ebtables -t broute -L 2>/dev/null | grep -c '0x4800' || echo 0)
+NAT_CNT=$(iptables -t nat -L PREROUTING -n 2>/dev/null | grep -c '0x4800' || echo 0)
+EBT_PKTS=$(ebtables -t broute -L --Lc 2>/dev/null | grep '0x4800' | awk -F'pcnt = ' '{sum += $2} END {print int(sum)}')
+OOM_CNT=$(dmesg 2>/dev/null | grep -ciE 'out of memory|killed process.*xray' || echo 0)
+
+echo "RAM_TOTAL=${RAM_TOTAL:-0}"
+echo "RAM_FREE=${RAM_FREE:-0}"
+echo "TMP_FREE=${TMP_FREE:-0}"
+echo "JFFS_FREE=${JFFS_FREE:-999}"
+echo "WD_RUN=${WD_RUN:-0}"
+echo "EBT_CNT=${EBT_CNT:-0}"
+echo "NAT_CNT=${NAT_CNT:-0}"
+echo "EBT_PKTS=${EBT_PKTS:-0}"
+echo "OOM_CNT=${OOM_CNT:-0}"
+echo "===XRAY_LOG==="
+tail -n 30 /tmp/xray.log 2>/dev/null || echo "(лог пуст)"
+echo "===ZAPRET_LOG==="
+tail -n 20 /tmp/zapret.log 2>/dev/null || echo "(лог пуст)"
+echo "===OOM_LOG==="
+dmesg 2>/dev/null | grep -iE 'out of memory|killed process|oom' | tail -n 15 || echo "(OOM-событий нет)"
+"#;
+
+    let out = run_ssh(cfg, cmd).await?;
+    let mut ram_total_mb = 0u64;
+    let mut ram_free_mb = 0u64;
+    let mut tmp_free_mb = 0u64;
+    let mut jffs_free_mb = 999u64;
+    let mut watchdog_running = false;
+    let mut ebt_rules = 0u64;
+    let mut nat_rules = 0u64;
+    let mut ebt_packets = 0u64;
+    let mut oom_count = 0u64;
+    let mut xray_log = String::new();
+    let mut zapret_log = String::new();
+    let mut kernel_oom_log = String::new();
+
+    let mut sec = "";
+    for line in out.lines() {
+        let t = line.trim();
+        if t == "===XRAY_LOG===" { sec = "xray"; continue; }
+        if t == "===ZAPRET_LOG===" { sec = "zapret"; continue; }
+        if t == "===OOM_LOG===" { sec = "oom"; continue; }
+
+        match sec {
+            "xray" => { xray_log.push_str(line); xray_log.push('\n'); }
+            "zapret" => { zapret_log.push_str(line); zapret_log.push('\n'); }
+            "oom" => { kernel_oom_log.push_str(line); kernel_oom_log.push('\n'); }
+            _ => {
+                if let Some(v) = t.strip_prefix("RAM_TOTAL=") { ram_total_mb = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("RAM_FREE=") { ram_free_mb = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("TMP_FREE=") { tmp_free_mb = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("JFFS_FREE=") { jffs_free_mb = v.parse().unwrap_or(999); }
+                else if let Some(v) = t.strip_prefix("WD_RUN=") { watchdog_running = v == "1"; }
+                else if let Some(v) = t.strip_prefix("EBT_CNT=") { ebt_rules = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("NAT_CNT=") { nat_rules = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("EBT_PKTS=") { ebt_packets = v.parse().unwrap_or(0); }
+                else if let Some(v) = t.strip_prefix("OOM_CNT=") { oom_count = v.parse().unwrap_or(0); }
+            }
+        }
+    }
+
+    let mut issues = Vec::new();
+
+    if !status.xray_running && nat_rules > 0 {
+        issues.push(DiagIssue {
+            severity: "err".into(),
+            title: "Xray остановлен, но правила перенаправления активны (нет интернета на Wi-Fi)".into(),
+            description: "Трафик целевой Wi-Fi сети заворачивается на порт 12345/1053, который сейчас закрыт, поэтому сайты не открываются.".into(),
+            fix_action: Some("reset_rules".into()),
+            fix_label: Some("🚑 Аварийно вернуть интернет".into()),
+        });
+    }
+
+    if oom_count > 0 || (ram_total_mb > 0 && ram_free_mb < 32) {
+        issues.push(DiagIssue {
+            severity: if oom_count > 0 { "err".into() } else { "warn".into() },
+            title: format!("Нехватка оперативной памяти (свободно {ram_free_mb} МБ, OOM-киллов: {oom_count})"),
+            description: "На роутерах с 256 МБ ОЗУ ядро Linux может убивать Xray при нагрузке (например, при открытии банковских приложений).".into(),
+            fix_action: Some("clean_ram_restart".into()),
+            fix_label: Some("🧹 Освободить ОЗУ и перезапустить Xray".into()),
+        });
+    }
+
+    if nat_rules > 2 || ebt_rules > 2 {
+        issues.push(DiagIssue {
+            severity: "warn".into(),
+            title: format!("Дублирующиеся правила файрвола (ebtables: {ebt_rules}, NAT: {nat_rules})"),
+            description: "Скорее всего, кнопка «Применить» была нажата дважды подряд. Дубли можно безопасно вычистить в 1 клик.".into(),
+            fix_action: Some("dedup_restart".into()),
+            fix_label: Some("🧽 Очистить дубли и перезапустить".into()),
+        });
+    }
+
+    if status.platform == "ASUSWRT" && jffs_free_mb < 2 {
+        issues.push(DiagIssue {
+            severity: "err".into(),
+            title: format!("Флеш-память /jffs переполнена (свободно {jffs_free_mb} МБ)"),
+            description: "При забитом /jffs роутер может не сохранять настройки. Удалите лишний /jffs/xray/xray.gz и используйте режим RAM или USB-флешку.".into(),
+            fix_action: Some("clean_jffs".into()),
+            fix_label: Some("🗑️ Очистить /jffs/xray".into()),
+        });
+    }
+
+    if status.xray_running && ebt_rules > 0 && ebt_packets == 0 {
+        issues.push(DiagIssue {
+            severity: "warn".into(),
+            title: "Xray работает, но трафика на выбранном Wi-Fi интерфейсе пока 0 пакетов".into(),
+            description: "Убедитесь, что телефон/ПК подключён именно к выбранной Wi-Fi сети (проверьте диапазон 2.4 / 5 ГГц).".into(),
+            fix_action: None,
+            fix_label: None,
+        });
+    }
+
+    if !status.xray_installed {
+        issues.push(DiagIssue {
+            severity: "warn".into(),
+            title: "Xray ещё не установлен на роутер".into(),
+            description: "Перейдите на вкладку «Роутер» и нажмите «Установить Xray (1 клик)».".into(),
+            fix_action: None,
+            fix_label: None,
+        });
+    }
+
+    if issues.is_empty() {
+        issues.push(DiagIssue {
+            severity: "ok".into(),
+            title: "Всё работает стабильно — проблем не обнаружено".into(),
+            description: format!(
+                "Xray активен, свободно {ram_free_mb} МБ ОЗУ, обработано {ebt_packets} пакетов, OOM-сбоев нет."
+            ),
+            fix_action: None,
+            fix_label: None,
+        });
+    }
+
+    Ok(DiagReport {
+        platform: status.platform,
+        arch: status.arch,
+        ram_free_mb,
+        ram_total_mb,
+        tmp_free_mb,
+        jffs_free_mb,
+        xray_running: status.xray_running,
+        watchdog_running,
+        zapret_running: status.zapret_running,
+        oom_count,
+        ebt_rules,
+        nat_rules,
+        ebt_packets,
+        issues,
+        xray_log: xray_log.trim().to_string(),
+        zapret_log: zapret_log.trim().to_string(),
+        kernel_oom_log: kernel_oom_log.trim().to_string(),
+    })
+}
+
+pub async fn run_auto_fix(cfg: &RouterConfig, action: &str) -> Result<String> {
+    let (_plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
+    match action {
+        "reset_rules" => {
+            let cmd = format!(
+                r#"
+if [ -f /tmp/xray_wd.pid ]; then kill $(cat /tmp/xray_wd.pid) 2>/dev/null || true; rm -f /tmp/xray_wd.pid; fi
+killall xray 2>/dev/null || true
+for IF in wl0 wl0.1 wl0.2 wl0.3 wl0.4 wl1 wl1.1 wl1.2 wl1.3 wl1.4 wl2 wl2.1 wl2.2; do
+    while ebtables -t broute -D BROUTING -i "$IF" -p IPv4 -j mark --mark-or 0x4800 --mark-target ACCEPT 2>/dev/null; do :; done
+done
+while iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null; do :; done
+while iptables -t nat -D PREROUTING -m mark --mark 0x4800/0x4800 -p tcp -j XRAY_IOT 2>/dev/null; do :; done
+iptables -t nat -F XRAY_IOT 2>/dev/null || true
+iptables -t nat -X XRAY_IOT 2>/dev/null || true
+while iptables -D INPUT -m mark --mark 0x4800/0x4800 -p tcp --dport 12345 -j ACCEPT 2>/dev/null; do :; done
+while iptables -D INPUT -m mark --mark 0x4800/0x4800 -p udp --dport 1053 -j ACCEPT 2>/dev/null; do :; done
+while iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP 2>/dev/null; do :; done
+echo "RULES_CLEARED"
+"#
+            );
+            run_ssh(cfg, &cmd).await?;
+            Ok("Все правила перенаправления сброшены — обычный интернет на Wi-Fi восстановлен!".into())
+        }
+        "clean_ram_restart" => {
+            let cmd = format!(
+                "rm -f /tmp/xray-panel/xray.gz /tmp/xray.log; sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; '{base_dir}/start.sh' && sleep 1 && free | head -n 3"
+            );
+            let out = run_ssh(cfg, &cmd).await?;
+            Ok(format!("Кэш ОЗУ очищен, Xray перезапущен!\n{}", out.trim()))
+        }
+        "dedup_restart" | "restart_xray" => {
+            let cmd = format!(
+                "'{base_dir}/stop.sh' 2>/dev/null || true; '{base_dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING')"
+            );
+            let out = run_ssh(cfg, &cmd).await?;
+            if out.contains("XRAY_NOT_RUNNING") {
+                return Err(anyhow!("Xray не запустился после перезапуска:\n{out}"));
+            }
+            Ok(format!("Дубли правил очищены, Xray перезапущен!\n{}", out.trim()))
+        }
+        "clean_jffs" => {
+            let out = run_ssh(cfg, "rm -rf /jffs/xray/xray.gz && df -h /jffs | tail -n 1").await?;
+            Ok(format!("Архив /jffs/xray/xray.gz удалён!\n{}", out.trim()))
+        }
+        other => Err(anyhow!("Неизвестное действие фикса: {other}")),
+    }
 }

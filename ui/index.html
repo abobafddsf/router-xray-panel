@@ -1052,15 +1052,48 @@
         </div>
       </div>
 
-      <!-- TAB: LOGS -->
-      <div id="view-logs" class="hidden">
+      <!-- TAB: SMART DIAGNOSTICS & LOGS -->
+      <div id="view-logs" class="hidden" style="display:flex;flex-direction:column;gap:16px">
         <div class="gh-box">
           <div class="gh-box-hdr">
-            <span>Консоль и диагностика роутера</span>
-            <button class="btn sm" onclick="document.getElementById('console').textContent=''">Очистить</button>
+            <span>Умная диагностика роутера и быстрые фиксы</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn primary sm" onclick="runDiagnose()">🩺 Проверить проблемы</button>
+              <button class="btn sm" onclick="runFix('clean_ram_restart')">🧹 Очистить ОЗУ + рестарт</button>
+              <button class="btn danger sm" onclick="runFix('reset_rules')">🚑 Аварийно вернуть инет</button>
+              <button class="btn sm" onclick="copyDiagReport()">📋 Копировать отчёт</button>
+            </div>
+          </div>
+          <div class="gh-box-body">
+            <div class="stat-grid" id="diagStats">
+              <div class="stat-card"><div class="stat-lbl">ОЗУ свободно</div><div class="stat-val" id="dRam">—</div></div>
+              <div class="stat-card"><div class="stat-lbl">/jffs свободно</div><div class="stat-val" id="dJffs">—</div></div>
+              <div class="stat-card"><div class="stat-lbl">Xray / Watchdog</div><div class="stat-val" id="dXray">—</div></div>
+              <div class="stat-card"><div class="stat-lbl">OOM-сбои</div><div class="stat-val" id="dOom">—</div></div>
+              <div class="stat-card"><div class="stat-lbl">Правила NAT</div><div class="stat-val" id="dRules">—</div></div>
+              <div class="stat-card"><div class="stat-lbl">Пакетов Wi-Fi</div><div class="stat-val" id="dPkts">—</div></div>
+            </div>
+            <div id="diagIssues" style="display:flex;flex-direction:column;gap:8px">
+              <div style="font-size:13px;color:var(--text-secondary)">Нажмите <strong>«🩺 Проверить проблемы»</strong> — панель сама проанализирует память, правила файрвола, OOM-сбои и логи роутера и предложит кнопки исправления в 1 клик.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="gh-box">
+          <div class="gh-box-hdr">
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              <button class="filter-tab active" id="ltab-panel" onclick="switchLogTab('panel')">Журнал панели</button>
+              <button class="filter-tab" id="ltab-xray" onclick="switchLogTab('xray')">Лог Xray (/tmp/xray.log)</button>
+              <button class="filter-tab" id="ltab-zapret" onclick="switchLogTab('zapret')">Лог Zapret</button>
+              <button class="filter-tab" id="ltab-oom" onclick="switchLogTab('oom')">Ядро / OOM (dmesg)</button>
+            </div>
+            <button class="btn sm" onclick="document.getElementById('console').textContent=''">Очистить журнал</button>
           </div>
           <div class="gh-box-body">
             <div class="console" id="console">Готово к работе. Введите данные SSH роутера и нажмите «Проверить роутер».</div>
+            <div class="console hidden" id="consoleXray">Нажмите «🩺 Проверить проблемы», чтобы загрузить /tmp/xray.log с роутера.</div>
+            <div class="console hidden" id="consoleZapret">Нажмите «🩺 Проверить проблемы», чтобы загрузить /tmp/zapret.log с роутера.</div>
+            <div class="console hidden" id="consoleOom">Нажмите «🩺 Проверить проблемы», чтобы проверить OOM-события ядра (dmesg).</div>
           </div>
         </div>
       </div>
@@ -1808,6 +1841,96 @@ async function deployCustomJson() {
     log('Ошибка загрузки JSON: ' + e.message);
     toast(e.message, true);
   }
+}
+
+let lastDiagReport = null;
+
+function switchLogTab(t) {
+  const map = { panel: 'console', xray: 'consoleXray', zapret: 'consoleZapret', oom: 'consoleOom' };
+  Object.keys(map).forEach(k => {
+    document.getElementById(map[k]).classList.toggle('hidden', k !== t);
+    document.getElementById('ltab-' + k).classList.toggle('active', k === t);
+  });
+}
+
+async function runDiagnose() {
+  try {
+    await saveRouterConfig();
+    toast('Анализирую роутер...');
+    const res = await api('/api/router/diagnose', { method: 'POST' });
+    const r = res.report;
+    lastDiagReport = r;
+
+    document.getElementById('dRam').textContent = `${r.ram_free_mb}/${r.ram_total_mb}M`;
+    document.getElementById('dRam').style.color = r.ram_free_mb < 35 ? 'var(--red)' : 'var(--green-text)';
+    document.getElementById('dJffs').textContent = r.jffs_free_mb >= 999 ? '—' : `${r.jffs_free_mb}M`;
+    document.getElementById('dXray').textContent = (r.xray_running ? 'ON' : 'OFF') + (r.watchdog_running ? ' · WD' : '');
+    document.getElementById('dXray').style.color = r.xray_running ? 'var(--green-text)' : 'var(--red)';
+    document.getElementById('dOom').textContent = String(r.oom_count);
+    document.getElementById('dOom').style.color = r.oom_count > 0 ? 'var(--red)' : 'var(--green-text)';
+    document.getElementById('dRules').textContent = `${r.ebt_rules} / ${r.nat_rules}`;
+    document.getElementById('dPkts').textContent = String(r.ebt_packets);
+
+    document.getElementById('consoleXray').textContent = r.xray_log || '(пусто)';
+    document.getElementById('consoleZapret').textContent = r.zapret_log || '(пусто)';
+    document.getElementById('consoleOom').textContent = r.kernel_oom_log || '(OOM-событий нет)';
+
+    const box = document.getElementById('diagIssues');
+    box.innerHTML = r.issues.map(iss => {
+      const col = iss.severity === 'err' ? 'var(--red)' : iss.severity === 'warn' ? '#d29922' : 'var(--green)';
+      const ico = iss.severity === 'err' ? '❌' : iss.severity === 'warn' ? '⚠️' : '✅';
+      return `
+        <div class="sub-row" style="border-left:4px solid ${col};margin-bottom:0;align-items:center">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:600;font-size:13.5px">${ico} ${esc(iss.title)}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px">${esc(iss.description)}</div>
+          </div>
+          ${iss.fix_action ? `<button class="btn ${iss.severity === 'err' ? 'danger' : 'primary'} sm" onclick="runFix('${esc(iss.fix_action)}')">${esc(iss.fix_label || 'Исправить')}</button>` : ''}
+        </div>
+      `;
+    }).join('');
+    toast('Диагностика завершена!');
+  } catch (e) {
+    log('Ошибка диагностики: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function runFix(action) {
+  try {
+    await saveRouterConfig();
+    log('Выполняю автофикс: ' + action + '...');
+    const res = await api('/api/router/fix', {
+      method: 'POST',
+      body: JSON.stringify({ action })
+    });
+    log(res.message);
+    toast(res.message.split('\n')[0]);
+    await runDiagnose();
+    await saveAndProbe();
+  } catch (e) {
+    log('Ошибка фикса: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+function copyDiagReport() {
+  if (!lastDiagReport) return toast('Сначала нажмите «Проверить проблемы»', true);
+  const r = lastDiagReport;
+  const txt = [
+    `=== Router Xray Panel Diagnostic Report ===`,
+    `Platform: ${r.platform} (${r.arch})`,
+    `RAM: ${r.ram_free_mb}/${r.ram_total_mb} MB | /tmp: ${r.tmp_free_mb} MB | /jffs: ${r.jffs_free_mb} MB`,
+    `Xray: ${r.xray_running} | Watchdog: ${r.watchdog_running} | Zapret: ${r.zapret_running}`,
+    `Rules: ebt=${r.ebt_rules}, nat=${r.nat_rules}, pkts=${r.ebt_packets}, OOM=${r.oom_count}`,
+    `Issues: ${r.issues.map(i => `[${i.severity}] ${i.title}`).join('; ')}`,
+    `--- Xray Log ---\n${r.xray_log}`,
+    `--- Kernel OOM ---\n${r.kernel_oom_log}`
+  ].join('\n');
+  navigator.clipboard.writeText(txt).then(
+    () => toast('Отчёт скопирован в буфер обмена!'),
+    () => toast('Не удалось скопировать', true)
+  );
 }
 
 function onZapretPresetChange() {
