@@ -96,6 +96,9 @@ echo "ARCH=$(uname -m)"
 echo "STORAGE=$STOR"
 echo "INSTALLED=$( ( [ -f "$BASE/xray.gz" ] || [ -x /tmp/xray ] ) && echo 1 || echo 0 )"
 echo "RUNNING=$(ps w 2>/dev/null | grep '[x]ray run' >/dev/null || ps 2>/dev/null | grep '[x]ray run' >/dev/null && echo 1 || echo 0)"
+echo "ZAPRET_INSTALLED=$( ( [ -x /jffs/zapret/nfqws ] || [ -x /etc/zapret-panel/nfqws ] || [ -x /opt/etc/zapret-panel/nfqws ] ) && echo 1 || echo 0 )"
+echo "ZAPRET_RUNNING=$(ps w 2>/dev/null | grep '[n]fqws' >/dev/null || ps 2>/dev/null | grep '[n]fqws' >/dev/null && echo 1 || echo 0)"
+echo "NFQUEUE=$(grep -q 'NFQUEUE' /proc/net/ip_tables_targets 2>/dev/null && echo 1 || echo 0)"
 
 echo "===WIFI_START==="
 if [ "$PLAT" = "asuswrt" ]; then
@@ -124,6 +127,9 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
     let mut storage_free = String::new();
     let mut xray_installed = false;
     let mut xray_running = false;
+    let mut zapret_installed = false;
+    let mut zapret_running = false;
+    let mut nfqueue_supported = false;
     let mut wifi_interfaces = Vec::new();
     let mut ebt_packets = String::new();
     let mut nat_packets = String::new();
@@ -175,6 +181,12 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
             xray_installed = v == "1";
         } else if let Some(v) = l.strip_prefix("RUNNING=") {
             xray_running = v == "1";
+        } else if let Some(v) = l.strip_prefix("ZAPRET_INSTALLED=") {
+            zapret_installed = v == "1";
+        } else if let Some(v) = l.strip_prefix("ZAPRET_RUNNING=") {
+            zapret_running = v == "1";
+        } else if let Some(v) = l.strip_prefix("NFQUEUE=") {
+            nfqueue_supported = v == "1";
         }
     }
 
@@ -190,6 +202,9 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
         storage_free,
         xray_installed,
         xray_running,
+        zapret_installed,
+        zapret_running,
+        nfqueue_supported,
         wifi_interfaces,
         ebt_packets,
         nat_packets,

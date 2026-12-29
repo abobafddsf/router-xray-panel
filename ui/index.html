@@ -703,6 +703,12 @@
           JSON-конфиг
         </span>
       </button>
+      <button class="nav-item" id="nav-zapret" onclick="switchTab('zapret')">
+        <span class="nav-left">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Zm.61 1.429a.25.25 0 0 0-.153 0l-5.25 1.68a.25.25 0 0 0-.174.238V7c0 1.358.275 2.666 1.057 3.86.784 1.194 2.121 2.34 4.366 3.297a.196.196 0 0 0 .154 0c2.245-.956 3.582-2.104 4.366-3.298C13.225 9.666 13.5 8.36 13.5 7V3.48a.251.251 0 0 0-.174-.237Z"/></svg>
+          Zapret (Вся сеть)
+        </span>
+      </button>
       <button class="nav-item" id="nav-logs" onclick="switchTab('logs')">
         <span class="nav-left">
           <svg viewBox="0 0 16 16" fill="currentColor"><path d="M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM7.25 8a.749.749 0 0 1-.22.53l-2.25 2.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L5.44 8 3.72 6.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.25 2.25c.141.14.22.331.22.53Zm1.5 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z"/></svg>
@@ -788,6 +794,7 @@
         <button class="filter-tab" id="tab-server" onclick="switchTab('server')">Инспектор сервера</button>
         <button class="filter-tab" id="tab-subs" onclick="switchTab('subs')">Подписки</button>
         <button class="filter-tab" id="tab-json" onclick="switchTab('json')">JSON-конфиг</button>
+        <button class="filter-tab" id="tab-zapret" onclick="switchTab('zapret')">Zapret (Вся сеть)</button>
         <button class="filter-tab" id="tab-logs" onclick="switchTab('logs')">Логи</button>
       </div>
     </div>
@@ -1004,6 +1011,47 @@
         </div>
       </div>
 
+      <!-- TAB: ZAPRET (WHOLE NETWORK DPI BYPASS) -->
+      <div id="view-zapret" class="hidden" style="display:flex;flex-direction:column;gap:16px">
+        <div class="gh-box">
+          <div class="gh-box-hdr">
+            <span>Zapret (nfqws) — обход DPI для YouTube и Discord на ВСЮ сеть</span>
+            <div style="display:flex;gap:6px" id="zapretBadges">
+              <span class="label">bol-van/zapret · ~250 КБ</span>
+            </div>
+          </div>
+          <div class="gh-box-body">
+            <div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px">
+              Работает на уровне WAN-интерфейса роутера через <code>NFQUEUE</code> сразу для <strong>всех устройств</strong> в доме (ПК, телефоны, ТВ, приставки) — без VPS, без смены IP и без влияния на скорость обычных сайтов. Может работать одновременно с Xray.
+            </div>
+            <div class="form-grid">
+              <div class="field" style="grid-column: span 2">
+                <label>Стратегия обхода DPI</label>
+                <select id="zapretPreset" onchange="onZapretPresetChange()">
+                  <option value="general_alt">Универсальная (fake + multisplit + badseq + Discord UDP — рекомендуется)</option>
+                  <option value="multisplit">Мягкий multisplit (seqovl 681 + QUIC fake + Discord UDP)</option>
+                  <option value="fakedsplit">Агрессивная (fake + fakedsplit + md5sig/badseq + QUIC/Discord)</option>
+                  <option value="custom">Свои аргументы nfqws</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" id="zapretCustomBox" style="display:none;margin-top:8px">
+              <label>Свои аргументы nfqws (можно использовать {DIR} для папки с fake-файлами)</label>
+              <textarea id="zapretCustomArgs" spellcheck="false" placeholder="--filter-tcp=80,443 --dpi-desync=fake,multisplit ..." style="width:100%;height:90px;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:var(--code-bg);color:var(--text-primary);font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
+            </div>
+          </div>
+          <div class="gh-box-ftr">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" onclick="installZapret()">⚡ Установить Zapret (1 клик)</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn primary" onclick="startZapret()">▶ Включить Zapret на всю сеть</button>
+              <button class="btn danger" onclick="stopZapret()">⏹ Выключить Zapret</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB: LOGS -->
       <div id="view-logs" class="hidden">
         <div class="gh-box">
@@ -1049,7 +1097,7 @@ function setTheme(theme) {
 
 function switchTab(tab) {
   currentTab = tab;
-  ['overview', 'ping', 'server', 'subs', 'json', 'logs'].forEach(t => {
+  ['overview', 'ping', 'server', 'subs', 'json', 'zapret', 'logs'].forEach(t => {
     document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
     document.getElementById('nav-' + t).classList.toggle('active', t === tab);
@@ -1060,6 +1108,7 @@ function switchTab(tab) {
     server: 'Инспектор VLESS-сервера',
     subs: 'Подписки и ключи VLESS',
     json: 'Загрузка своего Xray JSON-конфига',
+    zapret: 'Zapret (nfqws) — обход DPI на всю сеть',
     logs: 'Логи и диагностика'
   };
   document.getElementById('detailTitle').textContent = titles[tab];
@@ -1178,7 +1227,16 @@ async function saveAndProbe() {
       <span class="label">${esc(s.arch)}</span>
       <span class="label">${esc(s.storage_free)}</span>
       <span class="label ${s.xray_installed ? 'green' : 'amber'}">Xray: ${s.xray_installed ? 'OK' : 'нет'}</span>
+      <span class="label ${s.zapret_running ? 'green' : s.zapret_installed ? 'blue' : ''}">Zapret: ${s.zapret_running ? 'активен' : s.zapret_installed ? 'установлен' : 'нет'}</span>
     `;
+    const zb = document.getElementById('zapretBadges');
+    if (zb) {
+      zb.innerHTML = `
+        <span class="label ${s.nfqueue_supported ? 'green' : 'red'}">NFQUEUE: ${s.nfqueue_supported ? 'OK' : 'нет'}</span>
+        <span class="label ${s.zapret_installed ? 'green' : 'amber'}">nfqws: ${s.zapret_installed ? 'установлен' : 'не установлен'}</span>
+        <span class="label ${s.zapret_running ? 'green' : ''}">Статус: ${s.zapret_running ? 'работает на всю сеть' : 'выкл'}</span>
+      `;
+    }
 
     const sel = document.getElementById('rIfaceSelect');
     const curIface = document.getElementById('rIface').value.trim();
@@ -1752,9 +1810,64 @@ async function deployCustomJson() {
   }
 }
 
+function onZapretPresetChange() {
+  const val = document.getElementById('zapretPreset').value;
+  document.getElementById('zapretCustomBox').style.display = val === 'custom' ? 'flex' : 'none';
+}
+
+async function installZapret() {
+  try {
+    await saveRouterConfig();
+    log('Скачиваю bol-van/zapret (nfqws) с GitHub и загружаю на роутер...');
+    toast('Установка Zapret (nfqws)...');
+    const res = await api('/api/zapret/install', { method: 'POST' });
+    log(res.message);
+    toast('Zapret установлен на роутер!');
+    await saveAndProbe();
+  } catch (e) {
+    log('Ошибка установки Zapret: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function startZapret() {
+  try {
+    await saveRouterConfig();
+    const preset = document.getElementById('zapretPreset').value;
+    const custom_args = document.getElementById('zapretCustomArgs').value;
+    log('Запускаю Zapret (nfqws) на всю сеть...');
+    const res = await api('/api/zapret/start', {
+      method: 'POST',
+      body: JSON.stringify({ preset, custom_args })
+    });
+    log(res.message);
+    toast('Zapret запущен на всю сеть!');
+    await saveAndProbe();
+  } catch (e) {
+    log('Ошибка запуска Zapret: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function stopZapret() {
+  try {
+    await saveRouterConfig();
+    const res = await api('/api/zapret/stop', { method: 'POST' });
+    log(res.message);
+    toast('Zapret выключен');
+    await saveAndProbe();
+  } catch (e) {
+    log('Ошибка остановки Zapret: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
 function smartDeploy() {
   if (currentTab === 'json') {
     return deployCustomJson();
+  }
+  if (currentTab === 'zapret') {
+    return startZapret();
   }
   return deploySelected();
 }

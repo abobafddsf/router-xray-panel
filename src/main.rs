@@ -2,6 +2,7 @@ mod models;
 mod router;
 mod ssh;
 mod vless;
+mod zapret;
 
 use axum::{
     extract::{Path, State},
@@ -321,6 +322,46 @@ async fn deploy_json_api(
     }
 }
 
+async fn zapret_install_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match zapret::install_zapret_on_router(&cfg).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ZapretStartReq {
+    #[serde(default)]
+    preset: String,
+    #[serde(default)]
+    custom_args: String,
+}
+
+async fn zapret_start_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<ZapretStartReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    let preset = if req.preset.trim().is_empty() {
+        "general_alt"
+    } else {
+        req.preset.trim()
+    };
+    match zapret::start_zapret(&cfg, preset, &req.custom_args).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn zapret_stop_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match zapret::stop_zapret(&cfg).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
 #[derive(Serialize)]
 struct PingResult {
     id: String,
@@ -427,6 +468,9 @@ async fn main() {
         .route("/api/ping/:id", post(ping_one_api))
         .route("/api/deploy", post(deploy_api))
         .route("/api/deploy/json", post(deploy_json_api))
+        .route("/api/zapret/install", post(zapret_install_api))
+        .route("/api/zapret/start", post(zapret_start_api))
+        .route("/api/zapret/stop", post(zapret_stop_api))
         .with_state(shared);
 
     let addr = "127.0.0.1:8787";

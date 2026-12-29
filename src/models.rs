@@ -78,6 +78,12 @@ pub struct RouterStatus {
     pub storage_free: String,
     pub xray_installed: bool,
     pub xray_running: bool,
+    #[serde(default)]
+    pub zapret_installed: bool,
+    #[serde(default)]
+    pub zapret_running: bool,
+    #[serde(default)]
+    pub nfqueue_supported: bool,
     pub wifi_interfaces: Vec<WifiInterfaceInfo>,
     pub ebt_packets: String,
     pub nat_packets: String,
