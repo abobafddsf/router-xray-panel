@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/2a301c18-2e9c-45ad-ab2f-4c437f0830f6
-
 # Router Xray VPN Panel (Rust)
 
 Локальная веб-панель на **Rust** для установки и управления **Xray (VLESS + Reality / TLS)** прямо на домашних роутерах по SSH с прозрачной маршрутизацией выбранной Wi-Fi сети или интерфейса (например, отдельной IoT/гостевой Wi-Fi сети), не затрагивая основную сеть.
@@ -54,6 +50,4 @@ cargo build --release
 
 
 
-https://github.com/user-attachments/assets/fc644e6a-78b7-4363-997b-1d97b3148bb3
-
-
+https://github.com/user-attachments/assets/fc644e6a-78b7-4363-997b-1d97b314
