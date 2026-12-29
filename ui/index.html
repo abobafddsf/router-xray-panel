@@ -780,7 +780,8 @@
         <span id="topCrumbText">Router Xray VPN Panel</span>
       </span>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <a id="updateBadge" href="#" target="_blank" class="label blue" style="display:none;text-decoration:none"></a>
+        <button id="updateBtn" class="btn sm" style="display:none;border-color:var(--blue);color:var(--blue)" onclick="applySelfUpdate()"></button>
+        <button id="restartBtn" class="btn primary sm" style="display:none" onclick="restartPanel()">🔄 Перезапустить панель</button>
         <span class="label" id="topStatusBadge">Не проверено</span>
         <button class="btn sm" onclick="checkRouterIp()">🌍 IP роутера</button>
         <button class="btn sm" onclick="saveAndProbe()">Проверить роутер</button>
@@ -889,7 +890,7 @@
         <div class="gh-box">
           <div class="gh-box-hdr">
             <span>Автозапуск после перезагрузки и бэкап настроек</span>
-            <span class="label">v0.4.0</span>
+            <span class="label" id="appVersionBadge">v0.4.1</span>
           </div>
           <div class="gh-box-body" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2251,16 +2252,67 @@ let speedTimer = null;
 let prevSpeedSample = null;
 let speedPoints = []; // { dl, ul }
 
+let availableUpdateVersion = null;
+let fallbackReleaseUrl = 'https://github.com/abobafddsf/router-xray-panel/releases';
+
 async function checkUpdates() {
   try {
     const res = await api('/api/update-check');
+    const vb = document.getElementById('appVersionBadge');
+    if (vb && res.current) vb.textContent = 'v' + res.current;
     if (res.has_update && res.latest) {
-      const a = document.getElementById('updateBadge');
-      a.textContent = `Доступна v${res.latest} →`;
-      a.href = res.release_url || 'https://github.com/abobafddsf/router-xray-panel/releases';
-      a.style.display = 'inline-flex';
+      availableUpdateVersion = res.latest;
+      if (res.release_url) fallbackReleaseUrl = res.release_url;
+      const btn = document.getElementById('updateBtn');
+      btn.textContent = res.can_self_update ? `⬆ Обновить до v${res.latest}` : `Доступна v${res.latest} →`;
+      btn.dataset.self = res.can_self_update ? '1' : '0';
+      btn.style.display = 'inline-flex';
     }
   } catch (_) {}
+}
+
+async function applySelfUpdate() {
+  const btn = document.getElementById('updateBtn');
+  if (btn.dataset.self !== '1') {
+    window.open(fallbackReleaseUrl, '_blank');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = `⏳ Скачиваю v${availableUpdateVersion}...`;
+  log(`Скачиваю обновление v${availableUpdateVersion} с GitHub...`);
+  try {
+    const res = await api('/api/update/apply', { method: 'POST' });
+    log(res.message);
+    toast(res.message);
+    btn.style.display = 'none';
+    const rbtn = document.getElementById('restartBtn');
+    rbtn.textContent = `🔄 Перезапустить панель (v${res.latest || availableUpdateVersion})`;
+    rbtn.style.display = 'inline-flex';
+  } catch (e) {
+    log('Ошибка автообновления: ' + e.message);
+    toast(e.message, true);
+    btn.disabled = false;
+    btn.textContent = `⬆ Обновить до v${availableUpdateVersion}`;
+  }
+}
+
+async function restartPanel() {
+  const rbtn = document.getElementById('restartBtn');
+  rbtn.disabled = true;
+  rbtn.textContent = '⏳ Перезапуск...';
+  toast('Перезапускаю панель, страница обновится сама...');
+  try {
+    await api('/api/update/restart', { method: 'POST' });
+  } catch (_) {}
+  const poll = setInterval(async () => {
+    try {
+      const r = await fetch('/api/update-check', { cache: 'no-store' });
+      if (r.ok) {
+        clearInterval(poll);
+        window.location.reload();
+      }
+    } catch (_) {}
+  }, 1000);
 }
 
 async function setAutostart(enable) {

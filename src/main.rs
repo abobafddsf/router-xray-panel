@@ -450,35 +450,172 @@ async fn check_ip_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
     }
 }
 
-async fn update_check_api() -> impl IntoResponse {
-    let current = env!("CARGO_PKG_VERSION");
+fn expected_release_asset() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "router-xray-panel-windows-x64.exe"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "router-xray-panel-macos-arm64"
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        "router-xray-panel-linux-x64"
+    }
+}
+
+async fn fetch_latest_release() -> anyhow::Result<(String, String, Option<String>)> {
     let client = reqwest::Client::builder()
         .user_agent("router-xray-panel")
-        .timeout(std::time::Duration::from_secs(6))
-        .build();
-    let Ok(client) = client else {
-        return Json(json!({ "ok": true, "current": current, "has_update": false }));
-    };
-    let resp = client
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let val: serde_json::Value = client
         .get("https://api.github.com/repos/abobafddsf/router-xray-panel/releases/latest")
         .send()
-        .await;
-    let Ok(resp) = resp else {
-        return Json(json!({ "ok": true, "current": current, "has_update": false }));
+        .await?
+        .json()
+        .await?;
+    let tag = val["tag_name"]
+        .as_str()
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    let html_url = val["html_url"].as_str().unwrap_or("").to_string();
+    let asset_name = expected_release_asset();
+    let dl_url = val["assets"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .find(|a| a["name"].as_str() == Some(asset_name))
+                .and_then(|a| a["browser_download_url"].as_str())
+        })
+        .map(String::from);
+    Ok((tag, html_url, dl_url))
+}
+
+async fn update_check_api() -> impl IntoResponse {
+    let current = env!("CARGO_PKG_VERSION");
+    match fetch_latest_release().await {
+        Ok((tag, url, dl_url)) => {
+            let has_update = !tag.is_empty() && tag != current;
+            Json(json!({
+                "ok": true,
+                "current": current,
+                "latest": tag,
+                "has_update": has_update,
+                "can_self_update": dl_url.is_some(),
+                "release_url": url
+            }))
+        }
+        Err(_) => Json(json!({ "ok": true, "current": current, "has_update": false })),
+    }
+}
+
+async fn update_apply_api() -> impl IntoResponse {
+    let (tag, _url, dl_url) = match fetch_latest_release().await {
+        Ok(v) => v,
+        Err(e) => return api_err(format!("Не удалось проверить релиз: {e:#}")),
     };
-    let Ok(val) = resp.json::<serde_json::Value>().await else {
-        return Json(json!({ "ok": true, "current": current, "has_update": false }));
+    let Some(dl_url) = dl_url else {
+        return api_err(format!(
+            "В релизе v{tag} нет бинарника {}",
+            expected_release_asset()
+        ));
     };
-    let tag = val["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-    let url = val["html_url"].as_str().unwrap_or("");
-    let has_update = !tag.is_empty() && tag != current;
-    Json(json!({
-        "ok": true,
-        "current": current,
-        "latest": tag,
-        "has_update": has_update,
-        "release_url": url
-    }))
+
+    let client = match reqwest::Client::builder()
+        .user_agent("router-xray-panel")
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return api_err(e),
+    };
+
+    let bytes = match client.get(&dl_url).send().await {
+        Ok(r) if r.status().is_success() => match r.bytes().await {
+            Ok(b) => b,
+            Err(e) => return api_err(format!("Ошибка загрузки обновления: {e:#}")),
+        },
+        Ok(r) => return api_err(format!("GitHub вернул HTTP {}", r.status())),
+        Err(e) => return api_err(format!("Ошибка сети при скачивании: {e:#}")),
+    };
+
+    if bytes.len() < 500_000 {
+        return api_err("Скачанный файл слишком мал (возможно, повреждён)");
+    }
+    #[cfg(target_os = "windows")]
+    if !bytes.starts_with(b"MZ") {
+        return api_err("Скачанный файл не является Windows .exe");
+    }
+
+    let cur_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return api_err(format!("Не удалось определить путь .exe: {e}")),
+    };
+    let new_exe = cur_exe.with_extension("new.exe");
+    let old_exe = cur_exe.with_extension("old.exe");
+
+    if let Err(e) = std::fs::write(&new_exe, &bytes) {
+        return api_err(format!("Не удалось записать временный файл обновления: {e}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&new_exe, std::fs::Permissions::from_mode(0o755));
+    }
+
+    let _ = std::fs::remove_file(&old_exe);
+    if let Err(e) = std::fs::rename(&cur_exe, &old_exe) {
+        let _ = std::fs::remove_file(&new_exe);
+        return api_err(format!("Не удалось переименовать текущий файл: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&new_exe, &cur_exe) {
+        let _ = std::fs::rename(&old_exe, &cur_exe);
+        return api_err(format!("Не удалось подменить бинарник: {e}"));
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "latest": tag,
+            "message": format!("Обновление v{tag} установлено! Нажмите «Перезапустить панель».")
+        })),
+    )
+}
+
+async fn update_restart_api() -> impl IntoResponse {
+    let Ok(cur_exe) = std::env::current_exe() else {
+        return api_err("Не удалось определить путь к программе");
+    };
+    let exe_str = cur_exe.to_string_lossy().to_string();
+
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    &format!("timeout /t 1 /nobreak >nul & set NO_BROWSER=1 & start \"\" \"{exe_str}\""),
+                ])
+                .spawn();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &format!("sleep 1 && NO_BROWSER=1 '{exe_str}' &")])
+                .spawn();
+        }
+        std::process::exit(0);
+    });
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "message": "Перезапускаю панель..." })),
+    )
 }
 
 async fn export_backup_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
@@ -631,6 +768,11 @@ fn open_browser(url: &str) {
 
 #[tokio::main]
 async fn main() {
+    // Clean up leftover .old.exe from previous self-update
+    if let Ok(cur) = std::env::current_exe() {
+        let _ = std::fs::remove_file(cur.with_extension("old.exe"));
+    }
+
     let shared = Arc::new(SharedState::load());
 
     let app = Router::new()
@@ -649,6 +791,8 @@ async fn main() {
         .route("/api/router/check-ip", post(check_ip_api))
         .route("/api/split-tunnel", post(save_split_tunnel_api))
         .route("/api/update-check", get(update_check_api))
+        .route("/api/update/apply", post(update_apply_api))
+        .route("/api/update/restart", post(update_restart_api))
         .route("/api/backup/export", get(export_backup_api))
         .route("/api/backup/import", post(import_backup_api))
         .route("/api/subscriptions", post(add_subscription_api))
