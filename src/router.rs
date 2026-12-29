@@ -477,3 +477,134 @@ pub async fn stop_vpn(cfg: &RouterConfig) -> Result<String> {
         plat.as_str()
     ))
 }
+
+fn collect_outbound_hosts(val: &serde_json::Value) -> Vec<(String, u16)> {
+    let mut hosts = Vec::new();
+    let Some(outbounds) = val.get("outbounds").and_then(|v| v.as_array()) else {
+        return hosts;
+    };
+    for ob in outbounds {
+        let Some(settings) = ob.get("settings") else {
+            continue;
+        };
+        if let Some(addr) = settings.get("address").and_then(|v| v.as_str()) {
+            let port = settings.get("port").and_then(|v| v.as_u64()).unwrap_or(443) as u16;
+            hosts.push((addr.to_string(), port));
+        }
+        if let Some(vnext) = settings.get("vnext").and_then(|v| v.as_array()) {
+            for item in vnext {
+                if let Some(addr) = item.get("address").and_then(|v| v.as_str()) {
+                    let port = item.get("port").and_then(|v| v.as_u64()).unwrap_or(443) as u16;
+                    hosts.push((addr.to_string(), port));
+                }
+            }
+        }
+        if let Some(servers) = settings.get("servers").and_then(|v| v.as_array()) {
+            for item in servers {
+                if let Some(addr) = item.get("address").and_then(|v| v.as_str()) {
+                    let port = item.get("port").and_then(|v| v.as_u64()).unwrap_or(443) as u16;
+                    hosts.push((addr.to_string(), port));
+                }
+            }
+        }
+    }
+    hosts
+}
+
+async fn resolve_host_pairs(pairs: &[(String, u16)]) -> Vec<String> {
+    let mut ips = HashSet::new();
+    for (addr, port) in pairs {
+        if let Ok(ip) = addr.parse::<IpAddr>() {
+            if ip.is_ipv4() {
+                ips.insert(format!("{ip}/32"));
+            }
+        } else if let Ok(addrs) = tokio::net::lookup_host((addr.as_str(), *port)).await {
+            for sa in addrs {
+                if sa.ip().is_ipv4() {
+                    ips.insert(format!("{}/32", sa.ip()));
+                }
+            }
+        }
+    }
+    ips.into_iter().collect()
+}
+
+pub async fn deploy_custom_json(
+    cfg: &RouterConfig,
+    raw_json: &str,
+    adapt_inbounds: bool,
+) -> Result<String> {
+    let mut parsed: serde_json::Value =
+        serde_json::from_str(raw_json).context("Некорректный JSON-конфиг")?;
+    let Some(obj) = parsed.as_object_mut() else {
+        return Err(anyhow!("Корневой элемент JSON должен быть объектом {{ ... }}"));
+    };
+
+    if adapt_inbounds {
+        obj.insert(
+            "log".into(),
+            serde_json::json!({
+                "access": "none",
+                "loglevel": "warning"
+            }),
+        );
+        obj.insert(
+            "inbounds".into(),
+            serde_json::json!([
+                {
+                    "tag": "tproxy-tcp",
+                    "listen": "0.0.0.0",
+                    "port": 12345,
+                    "protocol": "dokodemo-door",
+                    "settings": {
+                        "network": "tcp",
+                        "followRedirect": true
+                    },
+                    "sniffing": {
+                        "enabled": true,
+                        "destOverride": ["http", "tls"]
+                    }
+                },
+                {
+                    "tag": "dns-udp",
+                    "listen": "0.0.0.0",
+                    "port": 1053,
+                    "protocol": "dokodemo-door",
+                    "settings": {
+                        "address": "1.1.1.1",
+                        "port": 53,
+                        "network": "udp"
+                    }
+                }
+            ]),
+        );
+    }
+
+    let host_pairs = collect_outbound_hosts(&parsed);
+    let bypass_ips = resolve_host_pairs(&host_pairs).await;
+
+    let plat = detect_platform(cfg).await?;
+    let base_dir = plat.base_dir();
+    let config_str = serde_json::to_string_pretty(&parsed)?;
+
+    write_router_scripts(cfg, plat, &bypass_ips).await?;
+    upload_bytes(cfg, &format!("{base_dir}/config.json"), config_str.as_bytes()).await?;
+
+    let out = run_ssh(
+        cfg,
+        &format!("{base_dir}/start.sh && sleep 1 && (ps w 2>/dev/null | grep '[x]ray run' || ps | grep '[x]ray run' || echo 'XRAY_NOT_RUNNING') && tail -n 10 /tmp/xray.log 2>/dev/null"),
+    )
+    .await?;
+
+    if out.contains("XRAY_NOT_RUNNING") {
+        return Err(anyhow!("Xray не смог запуститься с этим JSON. Лог:\n{out}"));
+    }
+
+    Ok(format!(
+        "[{}] Пользовательский JSON-конфиг применён! Исключено IP из NAT: {}{}\n{}",
+        plat.as_str(),
+        bypass_ips.len(),
+        if adapt_inbounds { " (inbounds адаптированы)" } else { " (raw JSON)" },
+        out.trim()
+    ))
+}

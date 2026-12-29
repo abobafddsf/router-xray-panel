@@ -299,6 +299,28 @@ async fn deploy_api(
     }
 }
 
+#[derive(Deserialize)]
+struct DeployJsonReq {
+    json: String,
+    #[serde(default = "default_true")]
+    adapt_inbounds: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn deploy_json_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<DeployJsonReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::deploy_custom_json(&cfg, &req.json, req.adapt_inbounds).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
 #[derive(Serialize)]
 struct PingResult {
     id: String,
@@ -404,6 +426,7 @@ async fn main() {
         .route("/api/ping", post(ping_all_api))
         .route("/api/ping/:id", post(ping_one_api))
         .route("/api/deploy", post(deploy_api))
+        .route("/api/deploy/json", post(deploy_json_api))
         .with_state(shared);
 
     let addr = "127.0.0.1:8787";
