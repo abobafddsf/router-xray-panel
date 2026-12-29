@@ -50,4 +50,5 @@ cargo build --release
 
 
 
-https://github.com/user-attachments/assets/fc644e6a-78b7-4363-997b-1d97b314
+https://github.com/user-attachments/assets/c8672536-b446-4849-b1e2-338b125c86ea
+
