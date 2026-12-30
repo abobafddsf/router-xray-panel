@@ -154,9 +154,14 @@ async fn write_zapret_scripts(
     let stop_script = r#"#!/bin/sh
 killall nfqws 2>/dev/null || true
 
-iptables -t mangle -D POSTROUTING -j ZAPRET_OUT 2>/dev/null || true
+while iptables -t mangle -D POSTROUTING -j ZAPRET_OUT 2>/dev/null; do :; done
 iptables -t mangle -F ZAPRET_OUT 2>/dev/null || true
 iptables -t mangle -X ZAPRET_OUT 2>/dev/null || true
+
+WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')
+if [ -n "$WAN_IF" ]; then
+    while iptables -D FORWARD -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null; do :; done
+fi
 "#;
 
     let start_script = format!(
@@ -183,10 +188,11 @@ iptables -t mangle -N ZAPRET_OUT
 iptables -t mangle -A ZAPRET_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN
 # Only intercept initial handshake packets on WAN for YouTube / Discord
 iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass
-iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p udp --dport 443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass
 iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p udp --dport 50000:50100 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -j NFQUEUE --queue-num 200 --queue-bypass
 
 iptables -t mangle -I POSTROUTING 1 -j ZAPRET_OUT
+# Reject QUIC (UDP 443) so Chrome / YouTube app instantly fall back to TCP 443 handled by nfqws
+iptables -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable
 "#
     );
 
