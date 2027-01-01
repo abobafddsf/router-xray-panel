@@ -31,6 +31,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -84,6 +85,14 @@ fun RouterPanelApp(
     var selectedTab by remember { mutableIntStateOf(0) }
     var lastLog by remember { mutableStateOf("Готово к работе. Введите SSH-данные роутера и нажмите «Проверить».") }
 
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateDismissed by remember { mutableStateOf(false) }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateDownloadedBytes by remember { mutableLongStateOf(0L) }
+    var updateTotalBytes by remember { mutableLongStateOf(0L) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+
     fun updateState(transform: (AppState) -> AppState) {
         val next = transform(state)
         state = next
@@ -93,6 +102,70 @@ fun RouterPanelApp(
     fun showMsg(msg: String) {
         lastLog = "$msg\n\n$lastLog".take(4000)
         scope.launch { snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short) }
+    }
+
+    fun checkUpdates(manual: Boolean) {
+        if (updateChecking || updateDownloading) return
+        scope.launch {
+            updateChecking = true
+            try {
+                val info = AppUpdater.checkForUpdate()
+                updateInfo = info
+                if (info.hasUpdate) {
+                    updateDismissed = false
+                    if (manual) showMsg("Доступно обновление v${info.latestVersion}!")
+                } else if (manual) {
+                    showMsg("Установлена последняя версия v${info.currentVersion}")
+                }
+            } catch (e: Exception) {
+                if (manual) showMsg("Не удалось проверить обновления: ${e.message}")
+            } finally {
+                updateChecking = false
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = updateInfo ?: return
+        val existing = downloadedApkFile
+        if (existing != null && existing.exists()) {
+            val launched = AppUpdater.installApk(context, existing)
+            if (!launched) {
+                showMsg("Разрешите установку из этого источника в настройках и нажмите «Установить APK» снова.")
+            }
+            return
+        }
+        val url = info.apkUrl
+        if (url.isNullOrBlank()) {
+            showMsg("В релизе v${info.latestVersion} не найден APK-файл.")
+            return
+        }
+        scope.launch {
+            updateDownloading = true
+            updateDownloadedBytes = 0L
+            updateTotalBytes = 0L
+            try {
+                val apk = AppUpdater.downloadApk(context, url) { dl, total ->
+                    updateDownloadedBytes = dl
+                    updateTotalBytes = total
+                }
+                downloadedApkFile = apk
+                val launched = AppUpdater.installApk(context, apk)
+                if (launched) {
+                    showMsg("APK v${info.latestVersion} скачан — подтвердите установку.")
+                } else {
+                    showMsg("Разрешите установку из этого источника и нажмите «Установить APK» снова.")
+                }
+            } catch (e: Exception) {
+                showMsg("Ошибка загрузки APK: ${e.message}")
+            } finally {
+                updateDownloading = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkUpdates(manual = false)
     }
 
     fun runTask(label: String, block: suspend () -> String) {
@@ -133,6 +206,20 @@ fun RouterPanelApp(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { checkUpdates(manual = true) },
+                        enabled = !updateChecking && !updateDownloading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "Проверить обновления",
+                            tint = if (updateInfo?.hasUpdate == true) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            }
+                        )
+                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
@@ -192,6 +279,105 @@ fun RouterPanelApp(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
+                }
+            }
+
+            val upd = updateInfo
+            if (upd != null && upd.hasUpdate && !updateDismissed) {
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Column {
+                                    Text(
+                                        text = "Доступно обновление v${upd.latestVersion}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "Текущая версия: v${upd.currentVersion}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+                            if (!updateDownloading) {
+                                IconButton(
+                                    onClick = { updateDismissed = true },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Скрыть",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        if (updateDownloading) {
+                            val progress = if (updateTotalBytes > 0L) {
+                                (updateDownloadedBytes.toFloat() / updateTotalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else null
+                            if (progress != null) {
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                val dlMb = updateDownloadedBytes / (1024.0 * 1024.0)
+                                val totMb = updateTotalBytes / (1024.0 * 1024.0)
+                                Text(
+                                    text = "Скачивание APK: %.1f / %.1f МБ (%d%%)".format(dlMb, totMb, (progress * 100).toInt()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                val dlMb = updateDownloadedBytes / (1024.0 * 1024.0)
+                                Text(
+                                    text = "Скачивание APK: %.1f МБ...".format(dlMb),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { downloadAndInstallUpdate() },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (downloadedApkFile != null) "Установить APK" else "Скачать и установить")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
