@@ -1,10 +1,13 @@
 package com.routerxray.panel
 
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -92,6 +95,21 @@ fun RouterPanelApp(
     var updateDownloadedBytes by remember { mutableLongStateOf(0L) }
     var updateTotalBytes by remember { mutableLongStateOf(0L) }
     var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+
+    var showBugDialog by remember { mutableStateOf(false) }
+    var bugText by remember { mutableStateOf("") }
+    var bugContact by remember { mutableStateOf("") }
+    var bugIncludeLogs by remember { mutableStateOf(true) }
+    var bugMediaUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var bugSending by remember { mutableStateOf(false) }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            bugMediaUris = (bugMediaUris + uris).distinct().take(5)
+        }
+    }
 
     fun updateState(transform: (AppState) -> AppState) {
         val next = transform(state)
@@ -206,6 +224,12 @@ fun RouterPanelApp(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showBugDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = "Сообщить о баге"
+                        )
+                    }
                     IconButton(
                         onClick = { checkUpdates(manual = true) },
                         enabled = !updateChecking && !updateDownloading
@@ -623,6 +647,140 @@ fun RouterPanelApp(
                 )
             }
         }
+    }
+
+    if (showBugDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!bugSending) showBugDialog = false },
+            icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
+            title = { Text("Сообщить о баге") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Опишите ошибку и прикрепите скриншоты или видео — отчёт сразу придёт разработчику в Telegram.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = bugText,
+                        onValueChange = { bugText = it },
+                        label = { Text("Что случилось?") },
+                        placeholder = { Text("Например: Zapret не открывает YouTube...") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = bugContact,
+                        onValueChange = { bugContact = it },
+                        label = { Text("Ваш Telegram @username (необяз.)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Прикрепить логи панели", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = bugIncludeLogs, onCheckedChange = { bugIncludeLogs = it })
+                    }
+                    FilledTonalButton(
+                        onClick = { mediaPicker.launch(arrayOf("image/*", "video/*")) },
+                        enabled = !bugSending && bugMediaUris.size < 5,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Прикрепить фото / видео (${bugMediaUris.size}/5)")
+                    }
+                    bugMediaUris.forEach { uri ->
+                        val fname = remember(uri) { BugReporter.getFileName(context, uri) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "📎 $fname",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { bugMediaUris = bugMediaUris - uri },
+                                enabled = !bugSending,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Убрать", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (bugSending) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !bugSending && (bugText.isNotBlank() || bugMediaUris.isNotEmpty()),
+                    onClick = {
+                        scope.launch {
+                            bugSending = true
+                            try {
+                                val platStr = routerStatus?.let { "${it.platform} ${it.arch} (${it.storageFree})" } ?: "Не подключён"
+                                val logsStr = if (bugIncludeLogs) {
+                                    buildString {
+                                        appendLine("=== EVENTS ===")
+                                        appendLine(lastLog)
+                                        diagReport?.let { d ->
+                                            appendLine("=== DIAG ===")
+                                            appendLine("RAM: ${d.ramFreeMb}/${d.ramTotalMb}MB, JFFS: ${d.jffsFreeMb}MB, OOM: ${d.oomCount}")
+                                            if (d.xrayLog.isNotBlank()) {
+                                                appendLine("=== XRAY LOG ===")
+                                                appendLine(d.xrayLog)
+                                            }
+                                            if (d.zapretLog.isNotBlank()) {
+                                                appendLine("=== ZAPRET LOG ===")
+                                                appendLine(d.zapretLog)
+                                            }
+                                        }
+                                    }
+                                } else ""
+                                val res = BugReporter.sendReport(
+                                    context = context,
+                                    text = bugText,
+                                    contact = bugContact,
+                                    platform = platStr,
+                                    logs = logsStr,
+                                    mediaUris = bugMediaUris
+                                )
+                                bugText = ""
+                                bugMediaUris = emptyList()
+                                showBugDialog = false
+                                showMsg(res)
+                            } catch (e: Exception) {
+                                showMsg("Ошибка отправки: ${e.message}")
+                            } finally {
+                                bugSending = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (bugSending) "Отправка..." else "Отправить")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !bugSending, onClick = { showBugDialog = false }) {
+                    Text("Отмена")
+                }
+            }
+        )
     }
 }
 
