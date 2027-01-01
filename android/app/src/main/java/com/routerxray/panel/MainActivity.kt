@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SshClient.init(applicationContext)
+        AppUpdater.scheduleBackgroundChecks(applicationContext)
         enableEdgeToEdge()
         setContent {
             var darkModeOverride by remember { mutableStateOf<Boolean?>(null) }

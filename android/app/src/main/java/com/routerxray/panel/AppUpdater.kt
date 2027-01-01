@@ -13,6 +13,13 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -46,6 +53,14 @@ object AppUpdater {
     private const val NOTIF_ID = 7074
 
     val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            version = "0.7.6",
+            title = "Автоматические фоновые пуш-уведомления об обновлениях",
+            items = listOf(
+                "Фоновая проверка новых релизов каждые 15 минут через Android WorkManager (работает даже при закрытом приложении и после перезагрузки).",
+                "Автоматическое пуш-уведомление в шторке со списком изменений сразу после выхода новой версии (без повторного спама)."
+            )
+        ),
         ChangelogEntry(
             version = "0.7.5",
             title = "Точная модель и прошивка роутера в логах",
@@ -106,8 +121,11 @@ object AppUpdater {
         )
     )
 
-    fun showUpdateNotification(context: Context, info: UpdateInfo) {
+    fun showUpdateNotification(context: Context, info: UpdateInfo, force: Boolean = false) {
         if (!info.hasUpdate) return
+        val prefs = context.getSharedPreferences("router_xray_updater", Context.MODE_PRIVATE)
+        val lastNotified = prefs.getString("last_notified_version", "") ?: ""
+        if (!force && lastNotified == info.latestVersion) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
@@ -150,6 +168,21 @@ object AppUpdater {
             .setContentIntent(pi)
             .build()
         nm.notify(NOTIF_ID, notif)
+        prefs.edit().putString("last_notified_version", info.latestVersion).apply()
+    }
+
+    fun scheduleBackgroundChecks(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val req = PeriodicWorkRequestBuilder<UpdateCheckWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            "router_xray_bg_update_check",
+            ExistingPeriodicWorkPolicy.KEEP,
+            req
+        )
     }
 
     private fun fetchReleaseNotesFromWeb(releaseUrl: String): String {
@@ -369,5 +402,22 @@ object AppUpdater {
         }
         context.startActivity(installIntent)
         return true
+    }
+}
+
+class UpdateCheckWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        return try {
+            val info = AppUpdater.checkForUpdate()
+            if (info.hasUpdate) {
+                AppUpdater.showUpdateNotification(applicationContext, info, force = false)
+            }
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
 }
