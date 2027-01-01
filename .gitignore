@@ -5,3 +5,8 @@ state.json
 .env
 .DS_Store
 Thumbs.db
+*.apk
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
