@@ -16,9 +16,11 @@ import java.util.zip.ZipInputStream
 
 object RouterEngine {
 
-    private fun zapretDirFor(platform: String): String = when {
-        platform.equals("OpenWrt", ignoreCase = true) -> "/etc/zapret-panel"
-        platform.contains("Keenetic", ignoreCase = true) -> "/opt/etc/zapret-panel"
+    private fun zapretDirFor(status: RouterStatus): String = when {
+        status.baseDir.startsWith("/tmp/mnt/") -> status.baseDir.removeSuffix("/xray") + "/zapret"
+        status.baseDir.startsWith("/tmp/") -> "/tmp/zapret-panel"
+        status.platform.equals("OpenWrt", ignoreCase = true) -> "/etc/zapret-panel"
+        status.platform.contains("Keenetic", ignoreCase = true) -> "/opt/etc/zapret-panel"
         else -> "/jffs/zapret"
     }
 
@@ -80,7 +82,9 @@ echo "ARCH=$(uname -m)"
 echo "STORAGE=${'$'}STOR"
 echo "INSTALLED=$( ( [ -f "${'$'}BASE/xray.gz" ] || [ -x /tmp/xray ] ) && echo 1 || echo 0 )"
 echo "RUNNING=$(ps w 2>/dev/null | grep '[x]ray run' >/dev/null || ps 2>/dev/null | grep '[x]ray run' >/dev/null && echo 1 || echo 0)"
-echo "ZAPRET_INSTALLED=$( ( [ -x /jffs/zapret/nfqws ] || [ -x /etc/zapret-panel/nfqws ] || [ -x /opt/etc/zapret-panel/nfqws ] ) && echo 1 || echo 0 )"
+modprobe nfnetlink_queue 2>/dev/null || true
+modprobe xt_NFQUEUE 2>/dev/null || true
+echo "ZAPRET_INSTALLED=$( ( [ -x /jffs/zapret/nfqws ] || [ -x /tmp/zapret-panel/nfqws ] || [ -x /etc/zapret-panel/nfqws ] || [ -x /opt/etc/zapret-panel/nfqws ] || [ -x "$(dirname "${'$'}BASE")/zapret/nfqws" ] ) && echo 1 || echo 0 )"
 echo "ZAPRET_RUNNING=$(ps w 2>/dev/null | grep '[n]fqws' >/dev/null || ps 2>/dev/null | grep '[n]fqws' >/dev/null && echo 1 || echo 0)"
 echo "NFQUEUE=$(grep -q 'NFQUEUE' /proc/net/ip_tables_targets 2>/dev/null && echo 1 || echo 0)"
 echo "===WIFI_START==="
@@ -574,8 +578,8 @@ iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
 
     suspend fun installZapret(cfg: RouterConfig): String = withContext(Dispatchers.IO) {
         val status = probeRouter(cfg)
-        if (!status.nfqueueSupported) throw RuntimeException("В ядре роутера нет модуля NFQUEUE")
-        val dir = zapretDirFor(status.platform)
+        if (!status.nfqueueSupported) throw RuntimeException("В ядре роутера нет модуля NFQUEUE (xt_NFQUEUE)")
+        val dir = zapretDirFor(status)
         val archDir = nfqwsArchDir(status.arch)
 
         val relJson = VlessEngine.httpClient.newCall(
@@ -622,55 +626,91 @@ iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
         if (tlsBin.isNotEmpty()) SshClient.uploadBytes(cfg, "$dir/tls_clienthello_www_google_com.bin", tlsBin)
         if (quicBin.isNotEmpty()) SshClient.uploadBytes(cfg, "$dir/quic_initial_www_google_com.bin", quicBin)
         SshClient.runCommand(cfg, "chmod +x '$dir/nfqws'")
-        "Zapret $tag (nfqws, ${nfqwsBin.size / 1024} КБ) установлен в $dir!"
+        val ramHint = if (dir.startsWith("/tmp/zapret")) " (в ОЗУ, т.к. мало места в /jffs)" else ""
+        "Zapret $tag (nfqws, ${nfqwsBin.size / 1024} КБ) установлен в $dir$ramHint!"
     }
 
     suspend fun startZapret(cfg: RouterConfig, preset: String, customArgs: String): String {
         val status = probeRouter(cfg)
-        val dir = zapretDirFor(status.platform)
+        val dir = zapretDirFor(status)
         val args = when (preset) {
-            "multisplit" -> "--filter-tcp=80,443 --dpi-desync=multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-split-seqovl-pattern=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
-            "fakedsplit" -> "--filter-tcp=80,443 --dpi-desync=fake,fakedsplit --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig,badseq --dpi-desync-fake-tls=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
-            "custom" -> customArgs.trim().replace("{DIR}", dir)
-            else -> "--filter-tcp=80,443 --dpi-desync=fake,multisplit --dpi-desync-repeats=6 --dpi-desync-fooling=badseq --dpi-desync-split-pos=1,sniext+1 --dpi-desync-fake-tls=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
+            "multisplit" -> "--filter-tcp=80,443 --dpi-desync=multisplit --dpi-desync-split-seqovl=681 --dpi-desync-split-pos=1 --dpi-desync-split-seqovl-pattern=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6 --dpi-desync-fake-quic=$dir/quic_initial_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
+            "fakedsplit" -> "--filter-tcp=80,443 --dpi-desync=fake,fakedsplit --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig,badseq --dpi-desync-fake-tls=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=11 --dpi-desync-fake-quic=$dir/quic_initial_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
+            "custom" -> customArgs.trim().replace("{DIR}", dir).ifEmpty {
+                "--filter-tcp=80,443 --dpi-desync=fake,multisplit --dpi-desync-repeats=6 --dpi-desync-fooling=badseq --dpi-desync-split-pos=1,sniext+1 --dpi-desync-fake-tls=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6 --dpi-desync-fake-quic=$dir/quic_initial_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
+            }
+            else -> "--filter-tcp=80,443 --dpi-desync=fake,multisplit --dpi-desync-repeats=6 --dpi-desync-fooling=badseq --dpi-desync-split-pos=1,sniext+1 --dpi-desync-fake-tls=$dir/tls_clienthello_www_google_com.bin --new --filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6 --dpi-desync-fake-quic=$dir/quic_initial_www_google_com.bin --new --filter-udp=50000-50100 --filter-l7=discord,stun --dpi-desync=fake --dpi-desync-repeats=6"
         }
+
+        val detectWan = """
+WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {for(i=1;i<=NF;i++) if(${'$'}i=="dev") {print ${'$'}(i+1); exit}}')
+if [ -z "${'$'}WAN_IF" ] && command -v nvram >/dev/null 2>&1; then
+    WAN_IF=$(nvram get wan0_pppoe_ifname 2>/dev/null)
+    [ -z "${'$'}WAN_IF" ] && WAN_IF=$(nvram get wan0_ifname 2>/dev/null)
+fi
+""".trimIndent()
 
         val stopSh = """#!/bin/sh
 killall nfqws 2>/dev/null || true
 while iptables -t mangle -D POSTROUTING -j ZAPRET_OUT 2>/dev/null; do :; done
 iptables -t mangle -F ZAPRET_OUT 2>/dev/null || true
 iptables -t mangle -X ZAPRET_OUT 2>/dev/null || true
-WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')
+$detectWan
 if [ -n "${'$'}WAN_IF" ]; then
     while iptables -D FORWARD -o "${'$'}WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null; do :; done
 fi
 """
         val startSh = """#!/bin/sh
 $dir/stop.sh
-if [ ! -x $dir/nfqws ]; then echo "ERROR: nfqws не найден"; exit 1; fi
-WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')
+if [ ! -x $dir/nfqws ]; then echo "ERROR: nfqws не найден в $dir — нажмите сначала 'Установить Zapret'"; exit 1; fi
+modprobe nfnetlink_queue 2>/dev/null || true
+modprobe xt_NFQUEUE 2>/dev/null || true
+modprobe xt_connbytes 2>/dev/null || true
+modprobe xt_multiport 2>/dev/null || true
+$detectWan
+if [ -z "${'$'}WAN_IF" ]; then echo "ERROR: не удалось определить WAN-интерфейс"; exit 1; fi
+echo "WAN_IF=${'$'}WAN_IF"
 $dir/nfqws --daemon --qnum=200 --dpi-desync-fwmark=0x40000000 $args >/tmp/zapret.log 2>&1
 sleep 1
 iptables -t mangle -N ZAPRET_OUT
 iptables -t mangle -A ZAPRET_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN
-iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass
-iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p udp --dport 50000:50100 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -j NFQUEUE --queue-num 200 --queue-bypass
+if ! iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null; then
+    if ! iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p tcp -m multiport --dports 80,443 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null; then
+        iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p tcp --dport 443 -j NFQUEUE --queue-num 200 --queue-bypass
+        iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p tcp --dport 80 -j NFQUEUE --queue-num 200 --queue-bypass
+    fi
+fi
+iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p udp --dport 50000:50100 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null || iptables -t mangle -A ZAPRET_OUT -o "${'$'}WAN_IF" -p udp --dport 50000:50100 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null || true
 iptables -t mangle -I POSTROUTING 1 -j ZAPRET_OUT
-iptables -I FORWARD 1 -o "${'$'}WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable
+iptables -I FORWARD 1 -o "${'$'}WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || iptables -I FORWARD 1 -o "${'$'}WAN_IF" -p udp --dport 443 -j DROP 2>/dev/null || true
 """
         SshClient.runCommand(cfg, "mkdir -p '$dir'")
         SshClient.uploadBytes(cfg, "$dir/stop.sh", stopSh.toByteArray())
         SshClient.uploadBytes(cfg, "$dir/start.sh", startSh.toByteArray())
         SshClient.runCommand(cfg, "chmod +x '$dir/start.sh' '$dir/stop.sh'")
-        val out = SshClient.runCommand(cfg, "'$dir/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[n]fqws' || echo 'NFQWS_ERR')")
-        if (out.contains("NFQWS_ERR")) throw RuntimeException("nfqws не запустился")
-        return "Zapret запущен на ВСЮ сеть ($preset)!"
+        val out = SshClient.runCommand(
+            cfg,
+            "'$dir/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[n]fqws' || ps 2>/dev/null | grep '[n]fqws' || echo 'NFQWS_ERR') && echo '===RULES===' && iptables -t mangle -L ZAPRET_OUT -n -v 2>/dev/null | head -n 8 && echo '===HW===' && (nvram get ctf_disable 2>/dev/null; nvram get fc_disable 2>/dev/null) || true"
+        )
+        if (out.contains("NFQWS_ERR")) {
+            val zlog = SshClient.runCommand(cfg, "cat /tmp/zapret.log 2>/dev/null || true")
+            throw RuntimeException("nfqws не запустился:\n$out\n$zlog")
+        }
+        if (!out.contains("NFQUEUE")) {
+            throw RuntimeException("nfqws запущен, но правила NFQUEUE не добавились!\n$out")
+        }
+        val wanLine = out.lines().firstOrNull { it.startsWith("WAN_IF=") } ?: ""
+        val hwLines = out.substringAfter("===HW===", "").trim().lines().filter { it.isNotBlank() }
+        val hwWarn = if (hwLines.any { it.trim() == "0" }) {
+            "\n⚠️ На роутере включено аппаратное ускорение NAT (CTF/FlowCache). Если YouTube не открывается — отключите NAT Acceleration в настройках роутера (LAN → Switch Control)."
+        } else ""
+        return "Zapret запущен на ВСЮ сеть ($preset, $wanLine)!$hwWarn"
     }
 
     suspend fun stopZapret(cfg: RouterConfig): String {
         val status = probeRouter(cfg)
-        val dir = zapretDirFor(status.platform)
-        SshClient.runCommand(cfg, "'$dir/stop.sh' 2>/dev/null || killall nfqws 2>/dev/null || true")
+        val dir = zapretDirFor(status)
+        SshClient.runCommand(cfg, "'$dir/stop.sh' 2>/dev/null || /jffs/zapret/stop.sh 2>/dev/null || /tmp/zapret-panel/stop.sh 2>/dev/null || killall nfqws 2>/dev/null || true")
         return "Zapret остановлен."
     }
 

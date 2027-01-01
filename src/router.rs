@@ -96,7 +96,9 @@ echo "ARCH=$(uname -m)"
 echo "STORAGE=$STOR"
 echo "INSTALLED=$( ( [ -f "$BASE/xray.gz" ] || [ -x /tmp/xray ] ) && echo 1 || echo 0 )"
 echo "RUNNING=$(ps w 2>/dev/null | grep '[x]ray run' >/dev/null || ps 2>/dev/null | grep '[x]ray run' >/dev/null && echo 1 || echo 0)"
-echo "ZAPRET_INSTALLED=$( ( [ -x /jffs/zapret/nfqws ] || [ -x /etc/zapret-panel/nfqws ] || [ -x /opt/etc/zapret-panel/nfqws ] ) && echo 1 || echo 0 )"
+modprobe nfnetlink_queue 2>/dev/null || true
+modprobe xt_NFQUEUE 2>/dev/null || true
+echo "ZAPRET_INSTALLED=$( ( [ -x /jffs/zapret/nfqws ] || [ -x /tmp/zapret-panel/nfqws ] || [ -x /etc/zapret-panel/nfqws ] || [ -x /opt/etc/zapret-panel/nfqws ] || [ -x "$(dirname "$BASE")/zapret/nfqws" ] ) && echo 1 || echo 0 )"
 echo "ZAPRET_RUNNING=$(ps w 2>/dev/null | grep '[n]fqws' >/dev/null || ps 2>/dev/null | grep '[n]fqws' >/dev/null && echo 1 || echo 0)"
 echo "NFQUEUE=$(grep -q 'NFQUEUE' /proc/net/ip_tables_targets 2>/dev/null && echo 1 || echo 0)"
 

@@ -7,11 +7,19 @@ use crate::models::RouterConfig;
 use crate::router::{probe_router, RouterPlatform};
 use crate::ssh::{run_ssh, upload_bytes};
 
-fn zapret_dir_for(plat: RouterPlatform) -> &'static str {
+fn zapret_dir_for(plat: RouterPlatform, base_dir: &str) -> String {
+    if let Some(prefix) = base_dir.strip_suffix("/xray") {
+        if prefix.starts_with("/tmp/mnt/") {
+            return format!("{prefix}/zapret");
+        }
+    }
+    if base_dir.starts_with("/tmp/") {
+        return "/tmp/zapret-panel".to_string();
+    }
     match plat {
-        RouterPlatform::Asuswrt => "/jffs/zapret",
-        RouterPlatform::OpenWrt => "/etc/zapret-panel",
-        RouterPlatform::Keenetic => "/opt/etc/zapret-panel",
+        RouterPlatform::Asuswrt => "/jffs/zapret".to_string(),
+        RouterPlatform::OpenWrt => "/etc/zapret-panel".to_string(),
+        RouterPlatform::Keenetic => "/opt/etc/zapret-panel".to_string(),
     }
 }
 
@@ -57,7 +65,7 @@ pub async fn install_zapret_on_router(cfg: &RouterConfig) -> Result<String> {
     }
 
     let plat = RouterPlatform::from_tag(&status.platform);
-    let dir = zapret_dir_for(plat);
+    let dir = zapret_dir_for(plat, &status.base_dir);
     let arch_dir = nfqws_arch_dir(&status.arch)?;
 
     let client = reqwest::Client::builder()
@@ -134,7 +142,7 @@ pub async fn install_zapret_on_router(cfg: &RouterConfig) -> Result<String> {
     }
     run_ssh(cfg, &format!("chmod +x '{dir}/nfqws'")).await?;
 
-    write_zapret_scripts(cfg, plat, "general_alt", "").await?;
+    write_zapret_scripts(cfg, &dir, "general_alt", "").await?;
 
     Ok(format!(
         "[{}] Zapret {tag} (nfqws/{arch_dir}, {kb} КБ) установлен в {dir}!",
@@ -144,11 +152,10 @@ pub async fn install_zapret_on_router(cfg: &RouterConfig) -> Result<String> {
 
 async fn write_zapret_scripts(
     cfg: &RouterConfig,
-    plat: RouterPlatform,
+    dir: &str,
     preset: &str,
     custom_args: &str,
 ) -> Result<()> {
-    let dir = zapret_dir_for(plat);
     let args = preset_args(preset, dir, custom_args);
 
     let stop_script = r#"#!/bin/sh
@@ -158,7 +165,11 @@ while iptables -t mangle -D POSTROUTING -j ZAPRET_OUT 2>/dev/null; do :; done
 iptables -t mangle -F ZAPRET_OUT 2>/dev/null || true
 iptables -t mangle -X ZAPRET_OUT 2>/dev/null || true
 
-WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')
+WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
+if [ -z "$WAN_IF" ] && command -v nvram >/dev/null 2>&1; then
+    WAN_IF=$(nvram get wan0_pppoe_ifname 2>/dev/null)
+    [ -z "$WAN_IF" ] && WAN_IF=$(nvram get wan0_ifname 2>/dev/null)
+fi
 if [ -n "$WAN_IF" ]; then
     while iptables -D FORWARD -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null; do :; done
 fi
@@ -169,15 +180,25 @@ fi
 {dir}/stop.sh
 
 if [ ! -x {dir}/nfqws ]; then
-    echo "ERROR: nfqws не найден — сначала нажмите 'Установить Zapret (1 клик)'"
+    echo "ERROR: nfqws не найден в {dir} — сначала нажмите 'Установить Zapret (1 клик)'"
     exit 1
 fi
 
-WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {{print $5; exit}}')
+modprobe nfnetlink_queue 2>/dev/null || true
+modprobe xt_NFQUEUE 2>/dev/null || true
+modprobe xt_connbytes 2>/dev/null || true
+modprobe xt_multiport 2>/dev/null || true
+
+WAN_IF=$(ip route show default 2>/dev/null | awk '/default/ {{for(i=1;i<=NF;i++) if($i=="dev") {{print $(i+1); exit}}}}')
+if [ -z "$WAN_IF" ] && command -v nvram >/dev/null 2>&1; then
+    WAN_IF=$(nvram get wan0_pppoe_ifname 2>/dev/null)
+    [ -z "$WAN_IF" ] && WAN_IF=$(nvram get wan0_ifname 2>/dev/null)
+fi
 if [ -z "$WAN_IF" ]; then
     echo "ERROR: не удалось определить WAN-интерфейс"
     exit 1
 fi
+echo "WAN_IF=$WAN_IF"
 
 # Start nfqws daemon on NFQUEUE 200 with mark 0x40000000 to avoid loops
 {dir}/nfqws --daemon --qnum=200 --dpi-desync-fwmark=0x40000000 {args} >/tmp/zapret.log 2>&1
@@ -186,13 +207,18 @@ sleep 1
 iptables -t mangle -N ZAPRET_OUT
 # Bypass packets already processed by nfqws
 iptables -t mangle -A ZAPRET_OUT -m mark --mark 0x40000000/0x40000000 -j RETURN
-# Only intercept initial handshake packets on WAN for YouTube / Discord
-iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass
-iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p udp --dport 50000:50100 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -j NFQUEUE --queue-num 200 --queue-bypass
+# Only intercept initial handshake packets on WAN for YouTube / Discord (fallback without connbytes if missing)
+if ! iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:9 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null; then
+    if ! iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp -m multiport --dports 80,443 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null; then
+        iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp --dport 443 -j NFQUEUE --queue-num 200 --queue-bypass
+        iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p tcp --dport 80 -j NFQUEUE --queue-num 200 --queue-bypass
+    fi
+fi
+iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p udp --dport 50000:50100 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null || iptables -t mangle -A ZAPRET_OUT -o "$WAN_IF" -p udp --dport 50000:50100 -j NFQUEUE --queue-num 200 --queue-bypass 2>/dev/null || true
 
 iptables -t mangle -I POSTROUTING 1 -j ZAPRET_OUT
 # Reject QUIC (UDP 443) so Chrome / YouTube app instantly fall back to TCP 443 handled by nfqws
-iptables -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable
+iptables -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || iptables -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j DROP 2>/dev/null || true
 "#
     );
 
@@ -206,9 +232,9 @@ iptables -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j REJECT --reject-with ic
 pub async fn start_zapret(cfg: &RouterConfig, preset: &str, custom_args: &str) -> Result<String> {
     let status = probe_router(cfg).await?;
     let plat = RouterPlatform::from_tag(&status.platform);
-    let dir = zapret_dir_for(plat);
+    let dir = zapret_dir_for(plat, &status.base_dir);
 
-    write_zapret_scripts(cfg, plat, preset, custom_args).await?;
+    write_zapret_scripts(cfg, &dir, preset, custom_args).await?;
     let out = run_ssh(
         cfg,
         &format!("'{dir}/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[n]fqws' || ps | grep '[n]fqws' || echo 'NFQWS_NOT_RUNNING') && iptables -t mangle -L ZAPRET_OUT -n -v 2>/dev/null | head -n 8"),
@@ -230,7 +256,7 @@ pub async fn start_zapret(cfg: &RouterConfig, preset: &str, custom_args: &str) -
 pub async fn stop_zapret(cfg: &RouterConfig) -> Result<String> {
     let status = probe_router(cfg).await?;
     let plat = RouterPlatform::from_tag(&status.platform);
-    let dir = zapret_dir_for(plat);
-    run_ssh(cfg, &format!("'{dir}/stop.sh' 2>/dev/null || killall nfqws 2>/dev/null || true")).await?;
+    let dir = zapret_dir_for(plat, &status.base_dir);
+    run_ssh(cfg, &format!("'{dir}/stop.sh' 2>/dev/null || /jffs/zapret/stop.sh 2>/dev/null || /tmp/zapret-panel/stop.sh 2>/dev/null || killall nfqws 2>/dev/null || true")).await?;
     Ok(format!("[{}] Zapret остановлен.", plat.as_str()))
 }

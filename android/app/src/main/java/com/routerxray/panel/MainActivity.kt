@@ -574,6 +574,7 @@ fun RouterPanelApp(
 
                 2 -> ZapretTab(
                     status = routerStatus,
+                    lastLog = lastLog,
                     onInstall = {
                         runTask("Скачиваю bol-van/zapret (nfqws) и ставлю на роутер...") {
                             val msg = RouterEngine.installZapret(state.router)
@@ -970,6 +971,7 @@ fun ServersTab(
 @Composable
 fun ZapretTab(
     status: RouterStatus?,
+    lastLog: String,
     onInstall: () -> Unit,
     onStart: (String, String) -> Unit,
     onStop: () -> Unit
@@ -1004,6 +1006,28 @@ fun ZapretTab(
                     text = "Обход DPI для всех устройств в доме (ПК, ТВ, телефоны) без VPS и без смены IP. Автоматически отклоняет QUIC (UDP 443) для мгновенного открытия YouTube по TCP.",
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (status != null) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(if (status.nfqueueSupported) "NFQUEUE: OK" else "NFQUEUE: нет") }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(if (status.zapretInstalled) "nfqws: установлен" else "nfqws: нет") }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(if (status.zapretRunning) "Статус: ON" else "Статус: OFF") }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1043,6 +1067,23 @@ fun ZapretTab(
                         Text("⏹ Выключить")
                     }
                 }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("Журнал Zapret / событий", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = lastLog.take(800),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
             }
         }
     }
