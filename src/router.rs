@@ -1288,6 +1288,50 @@ echo "$WAN_JSON"
     }))
 }
 
+pub async fn collect_full_debug_logs(cfg: &RouterConfig) -> Result<String> {
+    let cmd = r#"
+echo "=== SYSTEM ==="
+uname -a 2>/dev/null || true
+uptime 2>/dev/null || true
+free 2>/dev/null || true
+df -h / /jffs /tmp 2>/dev/null || true
+echo "=== ROUTES & WAN ==="
+ip route show 2>/dev/null | head -n 20 || true
+if command -v nvram >/dev/null 2>&1; then
+    echo "wan0_ifname=$(nvram get wan0_ifname 2>/dev/null)"
+    echo "wan0_pppoe_ifname=$(nvram get wan0_pppoe_ifname 2>/dev/null)"
+    echo "ctf_disable=$(nvram get ctf_disable 2>/dev/null)"
+    echo "fc_disable=$(nvram get fc_disable 2>/dev/null)"
+fi
+echo "=== PROCESSES ==="
+(ps w 2>/dev/null || ps 2>/dev/null) | grep -iE 'xray|nfqws|zapret' | grep -v grep || echo "(none)"
+echo "=== DIRS ==="
+ls -la /jffs/xray /tmp/xray-panel /jffs/zapret /tmp/zapret-panel /etc/xray-panel /etc/zapret-panel 2>/dev/null || true
+echo "=== KERNEL TARGETS/MATCHES ==="
+cat /proc/net/ip_tables_targets 2>/dev/null | tr '\n' ' '; echo ""
+cat /proc/net/ip_tables_matches 2>/dev/null | tr '\n' ' '; echo ""
+echo "=== EBTABLES ==="
+ebtables -t broute -L --Lc 2>/dev/null || echo "(no ebtables)"
+echo "=== IPTABLES NAT ==="
+iptables -t nat -L PREROUTING -n -v 2>/dev/null | head -n 30 || true
+iptables -t nat -L XRAY_IOT -n -v 2>/dev/null | head -n 30 || true
+echo "=== IPTABLES MANGLE (ZAPRET) ==="
+iptables -t mangle -L POSTROUTING -n -v 2>/dev/null | head -n 25 || true
+iptables -t mangle -L ZAPRET_OUT -n -v 2>/dev/null | head -n 25 || true
+echo "=== IPTABLES FORWARD (QUIC) ==="
+iptables -L FORWARD -n -v 2>/dev/null | head -n 25 || true
+echo "=== ZAPRET START.SH ==="
+cat /jffs/zapret/start.sh /tmp/zapret-panel/start.sh /etc/zapret-panel/start.sh 2>/dev/null | head -n 45 || echo "(none)"
+echo "=== XRAY LOG (tail 80) ==="
+tail -n 80 /tmp/xray.log 2>/dev/null || echo "(empty)"
+echo "=== ZAPRET LOG (tail 80) ==="
+tail -n 80 /tmp/zapret.log 2>/dev/null || echo "(empty)"
+echo "=== DMESG (errors/oom/nfq) ==="
+dmesg 2>/dev/null | grep -iE 'oom|out of memory|killed process|nfq|xt_|xray|nfqws|segfault' | tail -n 35 || echo "(none)"
+"#;
+    run_ssh(cfg, cmd).await
+}
+
 pub async fn push_sync_to_router(cfg: &RouterConfig, sync_payload: &serde_json::Value) -> Result<String> {
     let (_plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
     let data = serde_json::to_string(sync_payload)?;

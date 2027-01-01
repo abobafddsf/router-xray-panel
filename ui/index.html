@@ -2564,13 +2564,23 @@ async function submitBugReport() {
     const fd = new FormData();
     fd.append('text', txt);
     fd.append('contact', contact);
-    fd.append('app_version', 'Windows Web Panel v0.6.5');
+    fd.append('app_version', 'Windows Web Panel v0.6.6');
     fd.append('platform', document.getElementById('topCrumbText').textContent || 'Windows');
     if (incLogs) {
       const c1 = document.getElementById('console')?.textContent || '';
       const c2 = document.getElementById('consoleXray')?.textContent || '';
       const c3 = document.getElementById('consoleZapret')?.textContent || '';
-      fd.append('logs', ('=== PANEL ===\n' + c1 + '\n=== XRAY ===\n' + c2 + '\n=== ZAPRET ===\n' + c3).slice(0, 40000));
+      const c4 = document.getElementById('consoleOom')?.textContent || '';
+      let routerDump = '';
+      try {
+        const lr = await api('/api/router/full-logs', { method: 'POST' });
+        routerDump = lr.logs || '';
+      } catch (e) {
+        routerDump = '(SSH недоступен: ' + e.message + ')';
+      }
+      let allLogs = '=== CLIENT ===\nUA: ' + navigator.userAgent + '\nServers: ' + (appState?.servers?.length || 0) + ', Subs: ' + (appState?.subscriptions?.length || 0) + '\n\n=== PANEL CONSOLE ===\n' + c1 + '\n=== XRAY TAB ===\n' + c2 + '\n=== ZAPRET TAB ===\n' + c3 + '\n=== OOM TAB ===\n' + c4 + '\n=== LIVE ROUTER SSH DUMP ===\n' + routerDump;
+      allLogs = allLogs.replace(/vless:\/\/[^\s"']+/g, 'vless://***REDACTED***').replace(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '<UUID>');
+      fd.append('logs', allLogs.slice(0, 220000));
     }
     for (const f of files) fd.append('files', f, f.name);
     const r = await fetch('http://217.25.220.231:8799/api/report', { method: 'POST', body: fd });
@@ -2599,7 +2609,7 @@ async function submitBugReport() {
       <textarea id="bugText" rows="4" placeholder="Что случилось? Какие шаги привели к ошибке?" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-subtle);color:var(--text-primary);font-family:inherit;font-size:13px"></textarea>
       <input id="bugContact" type="text" placeholder="Ваш Telegram @username (необязательно)" style="padding:7px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-subtle);color:var(--text-primary);font-size:13px" />
       <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input id="bugIncludeLogs" type="checkbox" checked /> Прикрепить логи панели и диагностики
+        <input id="bugIncludeLogs" type="checkbox" checked /> Прикрепить подробные логи (приложение + роутер, без паролей)
       </label>
       <div>
         <div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px">Скриншоты / видео (до 5 файлов):</div>

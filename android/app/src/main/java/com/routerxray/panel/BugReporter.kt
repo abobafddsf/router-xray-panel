@@ -2,6 +2,7 @@ package com.routerxray.panel
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,6 +50,24 @@ object BugReporter {
         return name
     }
 
+    fun sanitizeLogs(raw: String): String {
+        var s = raw
+        s = s.replace(Regex("vless://[^\\s\"']+"), "vless://***REDACTED***")
+        s = s.replace(Regex("(?i)(password|passwd|secret|token|pbk|publicKey|privateKey)\\s*[:=]\\s*[^\\s,&\"'\\n]+"), "$1=***")
+        s = s.replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "<UUID>")
+        return s
+    }
+
+    fun deviceHeader(): String {
+        return buildString {
+            appendLine("=== CLIENT DEVICE ===")
+            appendLine("App: Android v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+        }
+    }
+
     suspend fun sendReport(
         context: Context,
         text: String,
@@ -57,12 +76,15 @@ object BugReporter {
         logs: String,
         mediaUris: List<Uri>
     ): String = withContext(Dispatchers.IO) {
+        val cleanLogs = if (logs.isNotBlank()) {
+            sanitizeLogs(deviceHeader() + "\n" + logs).take(220_000)
+        } else ""
         val bodyBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("text", text.trim())
             .addFormDataPart("contact", contact.trim())
             .addFormDataPart("app_version", "Android v${BuildConfig.VERSION_NAME}")
             .addFormDataPart("platform", platform)
-            .addFormDataPart("logs", logs)
+            .addFormDataPart("logs", cleanLogs)
 
         var totalBytes = 0L
         for (uri in mediaUris.take(5)) {

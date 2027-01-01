@@ -81,6 +81,14 @@ async fn save_router(
     Json(json!({ "ok": true }))
 }
 
+async fn full_logs_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::collect_full_debug_logs(&cfg).await {
+        Ok(logs) => (StatusCode::OK, Json(json!({ "ok": true, "logs": logs }))),
+        Err(e) => api_err(e),
+    }
+}
+
 async fn probe_router_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
     let cfg = st.data.read().await.router.clone();
     match router::probe_router(&cfg).await {
@@ -918,6 +926,7 @@ async fn main() {
         .route("/api/router/start", post(start_vpn_api))
         .route("/api/router/stop", post(stop_vpn_api))
         .route("/api/router/diagnose", post(diagnose_router_api))
+        .route("/api/router/full-logs", post(full_logs_api))
         .route("/api/router/fix", post(fix_router_api))
         .route("/api/router/clients", post(list_clients_api))
         .route("/api/router/autostart", post(autostart_api))

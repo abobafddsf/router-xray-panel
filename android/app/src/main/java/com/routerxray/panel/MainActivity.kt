@@ -118,7 +118,8 @@ fun RouterPanelApp(
     }
 
     fun showMsg(msg: String) {
-        lastLog = "$msg\n\n$lastLog".take(4000)
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        lastLog = "[$ts] $msg\n\n$lastLog".take(16000)
         scope.launch { snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short) }
     }
 
@@ -686,7 +687,7 @@ fun RouterPanelApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Прикрепить логи панели", style = MaterialTheme.typography.bodySmall)
+                        Text("Прикрепить подробные логи (приложение + роутер)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         Switch(checked = bugIncludeLogs, onCheckedChange = { bugIncludeLogs = it })
                     }
                     FilledTonalButton(
@@ -736,19 +737,27 @@ fun RouterPanelApp(
                                 val platStr = routerStatus?.let { "${it.platform} ${it.arch} (${it.storageFree})" } ?: "Не подключён"
                                 val logsStr = if (bugIncludeLogs) {
                                     buildString {
-                                        appendLine("=== EVENTS ===")
+                                        appendLine("=== APP STATE SUMMARY ===")
+                                        appendLine("Router host: ${state.router.host}:${state.router.port}, wifiInterface: ${state.router.wifiInterface}")
+                                        appendLine("Servers: ${state.servers.size}, Subs: ${state.subscriptions.size}, Backups: ${state.backupServerIds.size}, BypassRU: ${state.bypassRuDefault}")
+                                        routerStatus?.let { st ->
+                                            appendLine("Status: platform=${st.platform}, arch=${st.arch}, baseDir=${st.baseDir}, storage=${st.storageFree}")
+                                            appendLine("Xray: installed=${st.xrayInstalled}, running=${st.xrayRunning}")
+                                            appendLine("Zapret: installed=${st.zapretInstalled}, running=${st.zapretRunning}, nfqueue=${st.nfqueueSupported}")
+                                            appendLine("WiFi ifaces: ${st.wifiInterfaces.joinToString { "${it.iface}(${it.ssid})" }}")
+                                        }
+                                        appendLine("\n=== APP EVENTS LOG ===")
                                         appendLine(lastLog)
                                         diagReport?.let { d ->
-                                            appendLine("=== DIAG ===")
-                                            appendLine("RAM: ${d.ramFreeMb}/${d.ramTotalMb}MB, JFFS: ${d.jffsFreeMb}MB, OOM: ${d.oomCount}")
-                                            if (d.xrayLog.isNotBlank()) {
-                                                appendLine("=== XRAY LOG ===")
-                                                appendLine(d.xrayLog)
-                                            }
-                                            if (d.zapretLog.isNotBlank()) {
-                                                appendLine("=== ZAPRET LOG ===")
-                                                appendLine(d.zapretLog)
-                                            }
+                                            appendLine("\n=== LAST DIAG REPORT ===")
+                                            appendLine("RAM: ${d.ramFreeMb}/${d.ramTotalMb}MB, JFFS: ${d.jffsFreeMb}MB, OOM: ${d.oomCount}, EBT: ${d.ebtRules}, NAT: ${d.natRules}, PKTS: ${d.ebtPackets}")
+                                        }
+                                        appendLine("\n=== LIVE ROUTER SSH DUMP ===")
+                                        try {
+                                            val dump = RouterEngine.collectFullDebugLogs(state.router)
+                                            appendLine(dump)
+                                        } catch (sshErr: Exception) {
+                                            appendLine("(Роутер недоступен по SSH при отправке репорта: ${sshErr.message})")
                                         }
                                     }
                                 } else ""
