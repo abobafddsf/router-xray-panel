@@ -1393,7 +1393,7 @@ async function saveAndProbe() {
     const topBadge = document.getElementById('topStatusBadge');
     topBadge.className = 'label ' + (s.xray_running ? 'green' : 'amber');
     topBadge.textContent = s.xray_running ? `${s.platform} · VPN активен` : `${s.platform} · VPN выкл`;
-    document.getElementById('topCrumbText').textContent = `${s.platform} (${s.arch})`;
+    document.getElementById('topCrumbText').textContent = (s.router_model ? `${s.router_model} · ` : '') + `${s.platform} (${s.arch})`;
 
     document.getElementById('routerBadges').innerHTML = `
       <span class="label green">SSH OK</span>
@@ -2688,7 +2688,7 @@ async function submitBugReport() {
     const fd = new FormData();
     fd.append('text', txt);
     fd.append('contact', contact);
-    fd.append('app_version', 'Windows Web Panel v0.7.4');
+    fd.append('app_version', 'Windows Web Panel v0.7.5');
     fd.append('platform', document.getElementById('topCrumbText').textContent || 'Windows');
     if (incLogs) {
       const c1 = document.getElementById('console')?.textContent || '';
@@ -2753,6 +2753,7 @@ async function submitBugReport() {
       <button class="btn sm" onclick="closeChangelogModal()">✕</button>
     </div>
     <div class="gh-box-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;font-size:13px">
+      <div><strong>v0.7.5</strong> — Точная модель и прошивка роутера в логах<br/>• Автоопределение бренда, модели и прошивки (ASUS, OpenWrt, Keenetic, Xiaomi и др.) и передача в баг-репорты.</div>
       <div><strong>v0.7.4</strong> — Уведомления об обновлениях и история изменений<br/>• Системные уведомления в Android при выходе новой версии.<br/>• Показ списка исправлений прямо в баннере обновления и окне истории версий.</div>
       <div><strong>v0.7.3</strong> — Чистый дизайн без эмодзи<br/>• Векторные Material Icons Rounded (Android) и GitHub SVG (Windows).</div>
       <div><strong>v0.7.2</strong> — Локальный доступ к роутеру из VPN Wi-Fi<br/>• Разрешён локальный SSH из VPN/IoT Wi-Fi сети, прямой резолв шлюза и безлимитные загрузки с GitHub.</div>

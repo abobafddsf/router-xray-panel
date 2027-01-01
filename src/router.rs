@@ -90,6 +90,27 @@ else
     fi
 fi
 
+RMODEL=""
+if [ -f /tmp/sysinfo/model ]; then
+    RMODEL=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)
+elif [ -f /proc/device-tree/model ]; then
+    RMODEL=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)
+fi
+if [ -z "$RMODEL" ] && command -v nvram >/dev/null 2>&1; then
+    PID=$(nvram get productid 2>/dev/null)
+    [ -z "$PID" ] && PID=$(nvram get model 2>/dev/null)
+    FW=$(nvram get firmver 2>/dev/null)
+    BLD=$(nvram get buildno 2>/dev/null)
+    if [ -n "$PID" ]; then
+        RMODEL="ASUS $PID"
+        [ -n "$FW" ] && RMODEL="$RMODEL (fw $FW.$BLD)"
+    fi
+fi
+if [ -z "$RMODEL" ] && command -v ndmc >/dev/null 2>&1; then
+    RMODEL=$(ndmc -c "show version" 2>/dev/null | awk -F': ' '/model|title/ {print $2; exit}')
+fi
+[ -z "$RMODEL" ] && RMODEL=$(grep -m1 -E '^(Hardware|machine|model name)' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | xargs)
+echo "ROUTER_MODEL=$RMODEL"
 echo "PLATFORM=$PLAT"
 echo "BASE_DIR=$BASE"
 echo "ARCH=$(uname -m)"
@@ -132,6 +153,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
     let mut zapret_installed = false;
     let mut zapret_running = false;
     let mut nfqueue_supported = false;
+    let mut router_model = String::new();
     let mut wifi_interfaces = Vec::new();
     let mut ebt_packets = String::new();
     let mut nat_packets = String::new();
@@ -189,6 +211,8 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
             zapret_running = v == "1";
         } else if let Some(v) = l.strip_prefix("NFQUEUE=") {
             nfqueue_supported = v == "1";
+        } else if let Some(v) = l.strip_prefix("ROUTER_MODEL=") {
+            router_model = v.trim().to_string();
         }
     }
 
@@ -207,6 +231,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
         zapret_installed,
         zapret_running,
         nfqueue_supported,
+        router_model,
         wifi_interfaces,
         ebt_packets,
         nat_packets,
@@ -1318,6 +1343,20 @@ echo "$WAN_JSON"
 
 pub async fn collect_full_debug_logs(cfg: &RouterConfig) -> Result<String> {
     let cmd = r#"
+echo "=== ROUTER MODEL & FIRMWARE ==="
+[ -f /tmp/sysinfo/model ] && echo "sysinfo_model=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)"
+[ -f /proc/device-tree/model ] && echo "dt_model=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)"
+[ -f /etc/openwrt_release ] && cat /etc/openwrt_release 2>/dev/null
+if command -v nvram >/dev/null 2>&1; then
+    echo "asus_productid=$(nvram get productid 2>/dev/null)"
+    echo "asus_model=$(nvram get model 2>/dev/null)"
+    echo "asus_odmpid=$(nvram get odmpid 2>/dev/null)"
+    echo "asus_firmver=$(nvram get firmver 2>/dev/null).$(nvram get buildno 2>/dev/null)_$(nvram get extendno 2>/dev/null)"
+fi
+if command -v ndmc >/dev/null 2>&1; then
+    ndmc -c "show version" 2>/dev/null | head -n 10
+fi
+grep -m3 -E '^(Hardware|machine|model name|system type)' /proc/cpuinfo 2>/dev/null || true
 echo "=== SYSTEM ==="
 uname -a 2>/dev/null || true
 uptime 2>/dev/null || true

@@ -249,10 +249,13 @@ fun RouterPanelApp(
                             fontWeight = FontWeight.SemiBold
                         )
                         routerStatus?.let {
+                            val mdl = if (it.routerModel.isNotBlank()) "${it.routerModel} · " else ""
                             Text(
-                                text = "${it.platform} · ${it.arch} · ${if (it.xrayRunning) "VPN активен" else "VPN выкл"}",
+                                text = "$mdl${it.platform} (${it.arch}) · ${if (it.xrayRunning) "VPN активен" else "VPN выкл"}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -805,13 +808,17 @@ fun RouterPanelApp(
                         scope.launch {
                             bugSending = true
                             try {
-                                val platStr = routerStatus?.let { "${it.platform} ${it.arch} (${it.storageFree})" } ?: "Не подключён"
+                                val platStr = routerStatus?.let {
+                                    val mdl = if (it.routerModel.isNotBlank()) "${it.routerModel} · " else ""
+                                    "$mdl${it.platform} ${it.arch} (${it.storageFree})"
+                                } ?: "Не подключён"
                                 val logsStr = if (bugIncludeLogs) {
                                     buildString {
                                         appendLine("=== APP STATE SUMMARY ===")
                                         appendLine("Router host: ${state.router.host}:${state.router.port}, wifiInterface: ${state.router.wifiInterface}")
                                         appendLine("Servers: ${state.servers.size}, Subs: ${state.subscriptions.size}, Backups: ${state.backupServerIds.size}, BypassRU: ${state.bypassRuDefault}")
                                         routerStatus?.let { st ->
+                                            appendLine("Router model: ${st.routerModel.ifBlank { "(не определена)" }}")
                                             appendLine("Status: platform=${st.platform}, arch=${st.arch}, baseDir=${st.baseDir}, storage=${st.storageFree}")
                                             appendLine("Xray: installed=${st.xrayInstalled}, running=${st.xrayRunning}")
                                             appendLine("Zapret: installed=${st.zapretInstalled}, running=${st.zapretRunning}, nfqueue=${st.nfqueueSupported}")

@@ -56,6 +56,7 @@ data class RouterStatus(
     val zapretInstalled: Boolean = false,
     val zapretRunning: Boolean = false,
     val nfqueueSupported: Boolean = false,
+    val routerModel: String = "",
     val wifiInterfaces: List<WifiInterfaceInfo> = emptyList(),
     val ebtPackets: String = "",
     val natPackets: String = ""

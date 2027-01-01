@@ -47,6 +47,14 @@ object AppUpdater {
 
     val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "0.7.5",
+            title = "Точная модель и прошивка роутера в логах",
+            items = listOf(
+                "Автоопределение бренда, модели и версии прошивки роутера (ASUS, OpenWrt, Keenetic, Xiaomi и др.).",
+                "Точная модель роутера отображается в шапке и автоматически передаётся в баг-репорты и диагностические логи."
+            )
+        ),
+        ChangelogEntry(
             version = "0.7.4",
             title = "Уведомления об обновлениях и история изменений",
             items = listOf(

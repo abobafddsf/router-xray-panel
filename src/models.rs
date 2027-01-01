@@ -116,6 +116,8 @@ pub struct RouterStatus {
     pub zapret_running: bool,
     #[serde(default)]
     pub nfqueue_supported: bool,
+    #[serde(default)]
+    pub router_model: String,
     pub wifi_interfaces: Vec<WifiInterfaceInfo>,
     pub ebt_packets: String,
     pub nat_packets: String,

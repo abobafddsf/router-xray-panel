@@ -76,6 +76,27 @@ else
         BASE="/tmp/xray-panel"; STOR=$(df -h /tmp 2>/dev/null | awk 'NR==2{print $4" / "$2" (RAM)"}')
     fi
 fi
+RMODEL=""
+if [ -f /tmp/sysinfo/model ]; then
+    RMODEL=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)
+elif [ -f /proc/device-tree/model ]; then
+    RMODEL=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)
+fi
+if [ -z "${'$'}RMODEL" ] && command -v nvram >/dev/null 2>&1; then
+    PID=$(nvram get productid 2>/dev/null)
+    [ -z "${'$'}PID" ] && PID=$(nvram get model 2>/dev/null)
+    FW=$(nvram get firmver 2>/dev/null)
+    BLD=$(nvram get buildno 2>/dev/null)
+    if [ -n "${'$'}PID" ]; then
+        RMODEL="ASUS ${'$'}PID"
+        [ -n "${'$'}FW" ] && RMODEL="${'$'}RMODEL (fw ${'$'}FW.${'$'}BLD)"
+    fi
+fi
+if [ -z "${'$'}RMODEL" ] && command -v ndmc >/dev/null 2>&1; then
+    RMODEL=$(ndmc -c "show version" 2>/dev/null | awk -F': ' '/model|title/ {print $2; exit}')
+fi
+[ -z "${'$'}RMODEL" ] && RMODEL=$(grep -m1 -E '^(Hardware|machine|model name)' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | xargs)
+echo "ROUTER_MODEL=${'$'}RMODEL"
 echo "PLATFORM=${'$'}PLAT"
 echo "BASE_DIR=${'$'}BASE"
 echo "ARCH=$(uname -m)"
@@ -112,6 +133,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
         var zapInst = false
         var zapRun = false
         var nfqueue = false
+        var routerModel = ""
         val wifis = mutableListOf<WifiInterfaceInfo>()
         val ebt = StringBuilder()
         val nat = StringBuilder()
@@ -146,6 +168,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
                     l.startsWith("ZAPRET_INSTALLED=") -> zapInst = l.endsWith("=1")
                     l.startsWith("ZAPRET_RUNNING=") -> zapRun = l.endsWith("=1")
                     l.startsWith("NFQUEUE=") -> nfqueue = l.endsWith("=1")
+                    l.startsWith("ROUTER_MODEL=") -> routerModel = l.removePrefix("ROUTER_MODEL=").trim()
                 }
             }
         }
@@ -159,6 +182,7 @@ iptables -t nat -L PREROUTING -n -v 2>/dev/null | grep -E '0x4800|XRAY_IOT' || e
             zapretInstalled = zapInst,
             zapretRunning = zapRun,
             nfqueueSupported = nfqueue,
+            routerModel = routerModel,
             wifiInterfaces = wifis,
             ebtPackets = ebt.toString().trim(),
             natPackets = nat.toString().trim()
@@ -1004,6 +1028,20 @@ echo "SECRET=${'$'}SECRET"
 
     suspend fun collectFullDebugLogs(cfg: RouterConfig): String {
         val cmd = """
+echo "=== ROUTER MODEL & FIRMWARE ==="
+[ -f /tmp/sysinfo/model ] && echo "sysinfo_model=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)"
+[ -f /proc/device-tree/model ] && echo "dt_model=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)"
+[ -f /etc/openwrt_release ] && cat /etc/openwrt_release 2>/dev/null
+if command -v nvram >/dev/null 2>&1; then
+    echo "asus_productid=$(nvram get productid 2>/dev/null)"
+    echo "asus_model=$(nvram get model 2>/dev/null)"
+    echo "asus_odmpid=$(nvram get odmpid 2>/dev/null)"
+    echo "asus_firmver=$(nvram get firmver 2>/dev/null).$(nvram get buildno 2>/dev/null)_$(nvram get extendno 2>/dev/null)"
+fi
+if command -v ndmc >/dev/null 2>&1; then
+    ndmc -c "show version" 2>/dev/null | head -n 10
+fi
+grep -m3 -E '^(Hardware|machine|model name|system type)' /proc/cpuinfo 2>/dev/null || true
 echo "=== SYSTEM ==="
 uname -a 2>/dev/null || true
 uptime 2>/dev/null || true
