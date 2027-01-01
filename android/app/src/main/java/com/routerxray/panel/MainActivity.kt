@@ -44,6 +44,7 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SshClient.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             var darkModeOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -189,6 +190,13 @@ fun RouterPanelApp(
     }
 
     LaunchedEffect(Unit) {
+        if (state.servers.isEmpty() && state.router.host == "192.168.50.1") {
+            val gw = SshClient.detectWifiGateway()
+            if (!gw.isNullOrBlank() && gw != state.router.host) {
+                updateState { it.copy(router = it.router.copy(host = gw)) }
+                showMsg("Автоматически найден IP роутера: $gw")
+            }
+        }
         checkUpdates(manual = false)
     }
 
@@ -907,6 +915,16 @@ fun RouterTab(
                         onValueChange = { onRouterChange(cfg.copy(host = it)) },
                         label = { Text("IP роутера") },
                         singleLine = true,
+                        trailingIcon = {
+                            IconButton(onClick = {
+                                val gw = SshClient.detectWifiGateway()
+                                if (!gw.isNullOrBlank()) {
+                                    onRouterChange(cfg.copy(host = gw))
+                                }
+                            }) {
+                                Icon(Icons.Rounded.MyLocation, contentDescription = "Определить IP роутера")
+                            }
+                        },
                         modifier = Modifier.weight(2f)
                     )
                     OutlinedTextField(
