@@ -1,5 +1,9 @@
 package com.routerxray.panel
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -87,6 +91,7 @@ fun RouterPanelApp(
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var lastLog by remember { mutableStateOf("Готово к работе. Введите SSH-данные роутера и нажмите «Проверить».") }
+    var mtgLink by remember { mutableStateOf("") }
 
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
@@ -600,6 +605,7 @@ fun RouterPanelApp(
                 2 -> ZapretTab(
                     status = routerStatus,
                     lastLog = lastLog,
+                    mtgLink = mtgLink,
                     onInstall = {
                         runTask("Скачиваю bol-van/zapret (nfqws) и ставлю на роутер...") {
                             val msg = RouterEngine.installZapret(state.router)
@@ -619,6 +625,28 @@ fun RouterPanelApp(
                             val msg = RouterEngine.stopZapret(state.router)
                             routerStatus = RouterEngine.probeRouter(state.router)
                             msg
+                        }
+                    },
+                    onTgAllNet = { enable ->
+                        runTask(if (enable) "Включаю Telegram на всю сеть..." else "Отключаю Telegram на всю сеть...") {
+                            RouterEngine.enableTelegramAllNetwork(state.router, enable)
+                        }
+                    },
+                    onInstallMtg = {
+                        runTask("Скачиваю MTProto-прокси (mtg) и загружаю на роутер...") {
+                            RouterEngine.installMtg(state.router)
+                        }
+                    },
+                    onStartMtg = { port, domain, useXray ->
+                        runTask("Запускаю MTProto-прокси (mtg)...") {
+                            val (msg, link) = RouterEngine.startMtg(state.router, port, domain, useXray)
+                            mtgLink = link
+                            "$msg\n$link"
+                        }
+                    },
+                    onStopMtg = {
+                        runTask("Останавливаю MTProto-прокси...") {
+                            RouterEngine.stopMtg(state.router)
                         }
                     }
                 )
@@ -1139,12 +1167,21 @@ fun ServersTab(
 fun ZapretTab(
     status: RouterStatus?,
     lastLog: String,
+    mtgLink: String,
     onInstall: () -> Unit,
     onStart: (String, String) -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onTgAllNet: (Boolean) -> Unit,
+    onInstallMtg: () -> Unit,
+    onStartMtg: (Int, String, Boolean) -> Unit,
+    onStopMtg: () -> Unit
 ) {
+    val context = LocalContext.current
     var preset by remember { mutableStateOf("general_alt") }
     var customArgs by remember { mutableStateOf("") }
+    var mtgPort by remember { mutableStateOf("4433") }
+    var mtgDomain by remember { mutableStateOf("google.com") }
+    var mtgUseXray by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -1232,6 +1269,92 @@ fun ZapretTab(
                     }
                     OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
                         Text("⏹ Выключить")
+                    }
+                }
+            }
+        }
+
+        // Telegram All-Network + MTProto Card
+        ElevatedCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("✈️ Telegram на всю сеть + MTProto", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "1. Авто-Telegram: перенаправляет только IP Telegram со всех устройств в доме через Xray (без настройки прокси на телефонах).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onTgAllNet(true) }, modifier = Modifier.weight(1f)) {
+                        Text("✈️ Вкл на всю сеть")
+                    }
+                    OutlinedButton(onClick = { onTgAllNet(false) }, modifier = Modifier.weight(1f)) {
+                        Text("⏹ Выкл")
+                    }
+                }
+                HorizontalDivider()
+                Text(
+                    "2. MTProto-прокси (mtg FakeTLS) на роутере — выдаёт ссылку tg://proxy для подключения в 1 клик.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = mtgPort,
+                        onValueChange = { mtgPort = it },
+                        label = { Text("Порт") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = mtgDomain,
+                        onValueChange = { mtgDomain = it },
+                        label = { Text("FakeTLS домен") },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Через Xray SOCKS5 (рек. в РФ)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(checked = mtgUseXray, onCheckedChange = { mtgUseXray = it })
+                }
+                FilledTonalButton(onClick = onInstallMtg, modifier = Modifier.fillMaxWidth()) {
+                    Text("⚡ Установить MTProto (mtg, ~4.8 МБ)")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onStartMtg(mtgPort.toIntOrNull() ?: 4433, mtgDomain, mtgUseXray) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("▶ Запустить") }
+                    OutlinedButton(onClick = onStopMtg, modifier = Modifier.weight(1f)) {
+                        Text("⏹ Стоп")
+                    }
+                }
+                if (mtgLink.isNotBlank()) {
+                    Text(
+                        text = mtgLink,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mtgLink)))
+                                } catch (_: Exception) {}
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("✈️ Открыть в TG") }
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("MTProto", mtgLink))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("📋 Копировать") }
                     }
                 }
             }

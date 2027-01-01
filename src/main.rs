@@ -1,5 +1,6 @@
 mod cli;
 mod models;
+mod mtproto;
 mod router;
 mod ssh;
 mod vless;
@@ -79,6 +80,70 @@ async fn save_router(
     }
     st.save().await;
     Json(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct MtgStartReq {
+    #[serde(default = "default_mtg_port")]
+    port: u16,
+    #[serde(default = "default_mtg_domain")]
+    domain: String,
+    #[serde(default = "default_true_flag")]
+    use_xray_socks: bool,
+}
+fn default_mtg_port() -> u16 { 4433 }
+fn default_mtg_domain() -> String { "google.com".to_string() }
+fn default_true_flag() -> bool { true }
+
+#[derive(Deserialize)]
+struct TgAllReq {
+    enable: bool,
+}
+
+async fn mtproto_status_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match mtproto::mtproto_status(&cfg).await {
+        Ok(val) => (StatusCode::OK, Json(json!({ "ok": true, "status": val }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn mtproto_install_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match mtproto::install_mtg_on_router(&cfg).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn mtproto_start_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<MtgStartReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match mtproto::start_mtg(&cfg, req.port, &req.domain, req.use_xray_socks).await {
+        Ok(val) => (StatusCode::OK, Json(val)),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn mtproto_stop_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match mtproto::stop_mtg(&cfg).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn telegram_all_net_api(
+    State(st): State<Arc<SharedState>>,
+    Json(req): Json<TgAllReq>,
+) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match mtproto::enable_telegram_all_network(&cfg, req.enable).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
 }
 
 async fn full_logs_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
@@ -952,6 +1017,11 @@ async fn main() {
         .route("/api/zapret/install", post(zapret_install_api))
         .route("/api/zapret/start", post(zapret_start_api))
         .route("/api/zapret/stop", post(zapret_stop_api))
+        .route("/api/mtproto/status", post(mtproto_status_api))
+        .route("/api/mtproto/install", post(mtproto_install_api))
+        .route("/api/mtproto/start", post(mtproto_start_api))
+        .route("/api/mtproto/stop", post(mtproto_stop_api))
+        .route("/api/telegram/all-net", post(telegram_all_net_api))
         .with_state(shared);
 
     let addr = "127.0.0.1:8787";

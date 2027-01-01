@@ -1101,6 +1101,56 @@
             </div>
           </div>
         </div>
+
+        <div class="gh-box">
+          <div class="gh-box-hdr">
+            <span>✈️ Telegram на ВСЮ сеть + MTProto-прокси (mtg v2 FakeTLS)</span>
+            <span class="label blue">Telegram · Вся сеть</span>
+          </div>
+          <div class="gh-box-body" style="display:flex;flex-direction:column;gap:14px">
+            <div style="padding:10px 12px;border:1px solid var(--border-muted);border-radius:8px;background:var(--bg-subtle)">
+              <div style="font-weight:600;margin-bottom:4px">1. Авто-Telegram на ВСЮ сеть (без настройки прокси на телефонах)</div>
+              <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px">
+                Перенаправляет только IP-подсети Telegram со всех Wi-Fi и LAN устройств дома в работающий Xray. Остальной интернет (банки, игры, сайты) идёт напрямую.
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn primary sm" onclick="toggleTgAllNet(true)">✈️ Включить Telegram на всю сеть</button>
+                <button class="btn sm" onclick="toggleTgAllNet(false)">⏹ Выключить</button>
+              </div>
+            </div>
+
+            <div style="padding:10px 12px;border:1px solid var(--border-muted);border-radius:8px;background:var(--bg-subtle)">
+              <div style="font-weight:600;margin-bottom:4px">2. Встроенный MTProto-прокси (mtg FakeTLS) прямо на роутере</div>
+              <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px">
+                Поднимает MTProto-прокси прямо на роутере и выдаёт ссылку <code>tg://proxy?...</code> для подключения в Telegram в 1 клик.
+              </div>
+              <div class="form-grid" style="margin-bottom:8px">
+                <div class="field">
+                  <label>Порт MTProto</label>
+                  <input id="mtgPort" type="number" value="4433" />
+                </div>
+                <div class="field">
+                  <label>Домен маскировки (FakeTLS)</label>
+                  <input id="mtgDomain" type="text" value="google.com" />
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:10px;cursor:pointer">
+                <input id="mtgUseXray" type="checkbox" checked style="width:auto" />
+                <span>Направлять MTProto через Xray SOCKS5 (127.0.0.1:10808 — рекомендуется в РФ)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+                <button class="btn sm" onclick="installMtg()">⚡ Установить MTProto (mtg)</button>
+                <button class="btn primary sm" onclick="startMtg()">▶ Запустить MTProto</button>
+                <button class="btn danger sm" onclick="stopMtg()">⏹ Остановить</button>
+              </div>
+              <div id="mtgLinkBox" style="display:none;gap:8px;align-items:center">
+                <input id="mtgLinkInput" type="text" readonly class="mono" style="flex:1;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-canvas);color:var(--text-primary)" />
+                <button class="btn sm" onclick="copyMtgLink()">📋 Копировать</button>
+                <a id="mtgOpenLink" href="#" class="btn primary sm" style="text-decoration:none">✈️ Открыть</a>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- TAB: SPLIT TUNNELING (EXCLUSIONS) -->
@@ -2544,6 +2594,73 @@ function renderSpeedChart() {
 loadState();
 checkUpdates();
 
+async function toggleTgAllNet(enable) {
+  try {
+    await saveRouterConfig();
+    const res = await api('/api/telegram/all-net', { method: 'POST', body: JSON.stringify({ enable }) });
+    log(res.message);
+    toast(res.message);
+  } catch (e) {
+    log('Ошибка Telegram на всю сеть: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function installMtg() {
+  try {
+    await saveRouterConfig();
+    log('Скачиваю MTProto-прокси (9seconds/mtg) и загружаю на роутер...');
+    toast('Установка MTProto (mtg)...');
+    const res = await api('/api/mtproto/install', { method: 'POST' });
+    log(res.message);
+    toast(res.message);
+  } catch (e) {
+    log('Ошибка установки MTProto: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function startMtg() {
+  try {
+    await saveRouterConfig();
+    const port = parseInt(document.getElementById('mtgPort').value, 10) || 4433;
+    const domain = document.getElementById('mtgDomain').value.trim() || 'google.com';
+    const use_xray_socks = document.getElementById('mtgUseXray').checked;
+    log('Запускаю MTProto-прокси (mtg) на роутере...');
+    const res = await api('/api/mtproto/start', {
+      method: 'POST',
+      body: JSON.stringify({ port, domain, use_xray_socks })
+    });
+    log(res.message + (res.tg_link ? '\nСсылка: ' + res.tg_link : ''));
+    toast(res.message);
+    if (res.tg_link) {
+      document.getElementById('mtgLinkInput').value = res.tg_link;
+      document.getElementById('mtgOpenLink').href = res.tg_link;
+      document.getElementById('mtgLinkBox').style.display = 'flex';
+    }
+  } catch (e) {
+    log('Ошибка запуска MTProto: ' + e.message);
+    toast(e.message, true);
+  }
+}
+
+async function stopMtg() {
+  try {
+    await saveRouterConfig();
+    const res = await api('/api/mtproto/stop', { method: 'POST' });
+    log(res.message);
+    toast(res.message);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function copyMtgLink() {
+  const v = document.getElementById('mtgLinkInput').value;
+  if (!v) return;
+  navigator.clipboard.writeText(v).then(() => toast('Ссылка tg://proxy скопирована!'));
+}
+
 function openBugModal() {
   document.getElementById('bugModal').style.display = 'flex';
 }
@@ -2564,7 +2681,7 @@ async function submitBugReport() {
     const fd = new FormData();
     fd.append('text', txt);
     fd.append('contact', contact);
-    fd.append('app_version', 'Windows Web Panel v0.6.6');
+    fd.append('app_version', 'Windows Web Panel v0.7.0');
     fd.append('platform', document.getElementById('topCrumbText').textContent || 'Windows');
     if (incLogs) {
       const c1 = document.getElementById('console')?.textContent || '';

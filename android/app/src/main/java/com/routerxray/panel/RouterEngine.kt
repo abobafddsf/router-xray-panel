@@ -821,6 +821,153 @@ dmesg 2>/dev/null | grep -iE 'out of memory|killed process|oom' | tail -n 10 || 
         }
     }
 
+    private fun mtgDirFor(status: RouterStatus): String = when {
+        status.baseDir.startsWith("/tmp/mnt/") -> status.baseDir.removeSuffix("/xray") + "/mtg"
+        status.baseDir.startsWith("/tmp/") -> "/tmp/mtg-panel"
+        status.platform.equals("OpenWrt", ignoreCase = true) -> "/etc/mtg-panel"
+        status.platform.contains("Keenetic", ignoreCase = true) -> "/opt/etc/mtg-panel"
+        else -> "/jffs/mtg"
+    }
+
+    private fun mtgArchSuffix(arch: String): String = when (arch.trim()) {
+        "armv7l", "armv7", "arm" -> "linux-armv7"
+        "aarch64", "arm64" -> "linux-arm64"
+        "mipsel", "mipsle" -> "linux-mipsle"
+        "mips" -> "linux-mips"
+        "x86_64", "amd64" -> "linux-amd64"
+        else -> throw RuntimeException("Неподдерживаемая архитектура для MTProto: $arch")
+    }
+
+    suspend fun enableTelegramAllNetwork(cfg: RouterConfig, enable: Boolean): String {
+        val status = probeRouter(cfg)
+        if (!enable) {
+            SshClient.runCommand(
+                cfg,
+                "while iptables -t nat -D PREROUTING -p tcp -j XRAY_TG_ALL 2>/dev/null; do :; done; iptables -t nat -F XRAY_TG_ALL 2>/dev/null || true; iptables -t nat -X XRAY_TG_ALL 2>/dev/null || true"
+            )
+            return "Telegram на всю сеть (через Xray) выключен."
+        }
+        if (!status.xrayRunning) {
+            throw RuntimeException("Сначала запустите Xray VPN (вкладка Роутер), чтобы Telegram на всю сеть мог идти через туннель.")
+        }
+        val cidrs = listOf(
+            "91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22",
+            "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20",
+            "91.105.192.0/23", "95.161.76.0/24", "185.76.151.0/24"
+        )
+        val rules = cidrs.joinToString("\n") {
+            "iptables -t nat -A XRAY_TG_ALL -d $it -p tcp -j REDIRECT --to-ports 12345"
+        }
+        val cmd = """
+while iptables -t nat -D PREROUTING -p tcp -j XRAY_TG_ALL 2>/dev/null; do :; done
+iptables -t nat -F XRAY_TG_ALL 2>/dev/null || true
+iptables -t nat -X XRAY_TG_ALL 2>/dev/null || true
+iptables -t nat -N XRAY_TG_ALL
+$rules
+iptables -t nat -I PREROUTING 1 -p tcp -j XRAY_TG_ALL
+iptables -C INPUT -p tcp --dport 12345 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport 12345 -j ACCEPT 2>/dev/null || true
+        """.trimIndent()
+        SshClient.runCommand(cfg, cmd)
+        return "✈️ Telegram включён на ВСЮ сеть дома! Работает на всех телефонах и ПК без настройки прокси."
+    }
+
+    suspend fun installMtg(cfg: RouterConfig): String = withContext(Dispatchers.IO) {
+        val status = probeRouter(cfg)
+        val dir = mtgDirFor(status)
+        val archSuffix = mtgArchSuffix(status.arch)
+
+        var tag = "v2.3.0"
+        try {
+            val noRedir = VlessEngine.httpClient.newBuilder().followRedirects(false).build()
+            noRedir.newCall(
+                Request.Builder().url("https://github.com/9seconds/mtg/releases/latest")
+                    .header("User-Agent", "Mozilla/5.0 RouterXrayPanel").build()
+            ).execute().use { r ->
+                val loc = r.header("Location") ?: ""
+                val idx = loc.indexOf("/releases/tag/")
+                if (idx >= 0) {
+                    val t = loc.substring(idx + 14).substringBefore("?").substringBefore("#").trim()
+                    if (t.isNotEmpty()) tag = t
+                }
+            }
+        } catch (_: Exception) {}
+
+        val ver = tag.removePrefix("v")
+        val dlUrl = "https://github.com/9seconds/mtg/releases/download/$tag/mtg-$ver-$archSuffix.tar.gz"
+        val tgzBytes = VlessEngine.httpClient.newCall(Request.Builder().url(dlUrl).build()).execute().use {
+            if (!it.isSuccessful) throw RuntimeException("Ошибка скачивания mtg: HTTP ${it.code}")
+            it.body?.bytes() ?: throw RuntimeException("Пустой архив mtg")
+        }
+
+        var mtgBin = ByteArray(0)
+        TarArchiveInputStream(GZIPInputStream(ByteArrayInputStream(tgzBytes))).use { tis ->
+            while (true) {
+                val entry = tis.nextEntry ?: break
+                val name = entry.name.replace('\\', '/')
+                if (name == "mtg" || name.endsWith("/mtg")) {
+                    mtgBin = tis.readBytes()
+                    break
+                }
+            }
+        }
+        if (mtgBin.isEmpty()) throw RuntimeException("Бинарник mtg не найден в архиве")
+
+        SshClient.runCommand(cfg, "mkdir -p '$dir'")
+        SshClient.uploadBytes(cfg, "$dir/mtg", mtgBin)
+        SshClient.runCommand(cfg, "chmod +x '$dir/mtg'")
+        val ramHint = if (dir.startsWith("/tmp/mtg")) " (в ОЗУ)" else ""
+        "MTProto mtg $tag (${mtgBin.size / 1024} КБ) установлен в $dir$ramHint!"
+    }
+
+    suspend fun startMtg(cfg: RouterConfig, port: Int, domain: String, useXraySocks: Boolean): Pair<String, String> {
+        val status = probeRouter(cfg)
+        val dir = mtgDirFor(status)
+        val p = if (port in 1..65535) port else 4433
+        val cleanDom = domain.trim().filter { it.isLetterOrDigit() || it == '.' || it == '-' }.ifEmpty { "google.com" }
+        val socksFlag = if (useXraySocks) " -s socks5://127.0.0.1:10808" else ""
+
+        val stopSh = """#!/bin/sh
+killall mtg 2>/dev/null || true
+while iptables -D INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null; do :; done
+"""
+        val startSh = """#!/bin/sh
+$dir/stop.sh
+if [ ! -x $dir/mtg ]; then echo "ERROR: mtg не найден — нажмите сначала 'Установить MTProto'"; exit 1; fi
+if [ ! -s $dir/secret.txt ]; then
+    $dir/mtg generate-secret --hex $cleanDom > $dir/secret.txt 2>/dev/null
+fi
+SECRET=$(cat $dir/secret.txt | tr -d '\r\n ')
+if [ -z "${'$'}SECRET" ]; then echo "ERROR: не удалось создать секрет mtg"; exit 1; fi
+iptables -I INPUT 1 -p tcp --dport $p -j ACCEPT 2>/dev/null || true
+GOMEMLIMIT=20MiB GOGC=30 $dir/mtg simple-run 0.0.0.0:$p "${'$'}SECRET" -i only-ipv4 -c 256 -a 512KB$socksFlag >/tmp/mtg.log 2>&1 &
+sleep 1
+echo "SECRET=${'$'}SECRET"
+"""
+        SshClient.runCommand(cfg, "mkdir -p '$dir'")
+        SshClient.uploadBytes(cfg, "$dir/stop.sh", stopSh.toByteArray())
+        SshClient.uploadBytes(cfg, "$dir/start.sh", startSh.toByteArray())
+        SshClient.runCommand(cfg, "chmod +x '$dir/start.sh' '$dir/stop.sh'")
+        val out = SshClient.runCommand(
+            cfg,
+            "'$dir/start.sh' && sleep 1 && (ps w 2>/dev/null | grep '[m]tg simple-run' || ps 2>/dev/null | grep '[m]tg simple-run' || echo 'MTG_ERR')"
+        )
+        if (out.contains("MTG_ERR")) {
+            val log = SshClient.runCommand(cfg, "cat /tmp/mtg.log 2>/dev/null || true")
+            throw RuntimeException("MTProto (mtg) не запустился:\n$out\n$log")
+        }
+        val secret = out.lines().firstOrNull { it.trim().startsWith("SECRET=") }?.trim()?.removePrefix("SECRET=") ?: ""
+        val tgLink = "tg://proxy?server=${cfg.host.trim()}&port=$p&secret=$secret"
+        val msg = "MTProto-прокси запущен на ${cfg.host.trim()}:$p" + if (useXraySocks) " (через Xray SOCKS5)!" else " (напрямую)!"
+        return msg to tgLink
+    }
+
+    suspend fun stopMtg(cfg: RouterConfig): String {
+        val status = probeRouter(cfg)
+        val dir = mtgDirFor(status)
+        SshClient.runCommand(cfg, "'$dir/stop.sh' 2>/dev/null || /jffs/mtg/stop.sh 2>/dev/null || /tmp/mtg-panel/stop.sh 2>/dev/null || killall mtg 2>/dev/null || true")
+        return "MTProto-прокси остановлен."
+    }
+
     suspend fun collectFullDebugLogs(cfg: RouterConfig): String {
         val cmd = """
 echo "=== SYSTEM ==="
