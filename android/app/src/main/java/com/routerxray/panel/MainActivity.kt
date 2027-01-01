@@ -739,11 +739,12 @@ fun RouterPanelApp(
                         val fname = remember(uri) { BugReporter.getFileName(context, uri) }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "📎 $fname",
+                                text = fname,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -995,10 +996,14 @@ fun RouterTab(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = onSyncPull, modifier = Modifier.weight(1f)) {
-                        Text("☁️ С роутера")
+                        Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("С роутера")
                     }
                     OutlinedButton(onClick = onSyncPush, modifier = Modifier.weight(1f)) {
-                        Text("☁️ На роутер")
+                        Icon(Icons.Rounded.CloudUpload, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("На роутер")
                     }
                 }
             }
@@ -1097,10 +1102,14 @@ fun ServersTab(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = onPingAll, modifier = Modifier.weight(1f)) {
-                            Text("⚡ Пинг всех")
+                            Icon(Icons.Rounded.Speed, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Пинг всех")
                         }
                         FilledTonalButton(onClick = onPickFastest, modifier = Modifier.weight(1f)) {
-                            Text("🏆 Быстрейший")
+                            Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Быстрейший")
                         }
                     }
                     Button(onClick = onDeploy, modifier = Modifier.fillMaxWidth()) {
@@ -1119,7 +1128,8 @@ fun ServersTab(
                         InputChip(
                             selected = false,
                             onClick = { onDeleteSub(sub.id) },
-                            label = { Text("${sub.name} (${sub.serverCount}) ✕") }
+                            label = { Text("${sub.name} (${sub.serverCount})") },
+                            trailingIcon = { Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp)) }
                         )
                     }
                 }
@@ -1167,7 +1177,10 @@ fun ServersTab(
                         FilterChip(
                             selected = isPrimary,
                             onClick = { onSetPrimary(srv.id) },
-                            label = { Text(if (isPrimary) "★ Основной" else "Основной") }
+                            leadingIcon = if (isPrimary) {
+                                { Icon(Icons.Rounded.Star, null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text("Основной") }
                         )
                         FilterChip(
                             selected = backupIdx >= 0,
@@ -1279,14 +1292,20 @@ fun ZapretTab(
                     )
                 }
                 FilledTonalButton(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
-                    Text("⚡ Установить Zapret (nfqws, ~250 КБ)")
+                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Установить Zapret (nfqws, ~250 КБ)")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onStart(preset, customArgs) }, modifier = Modifier.weight(1f)) {
-                        Text("▶ Включить")
+                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Включить")
                     }
                     OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
-                        Text("⏹ Выключить")
+                        Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Выключить")
                     }
                 }
             }
@@ -1295,17 +1314,32 @@ fun ZapretTab(
         // Telegram All-Network + MTProto Card
         ElevatedCard(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("✈️ Telegram на всю сеть + MTProto", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Send,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text("Telegram на всю сеть + MTProto", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
                 Text(
                     "1. Авто-Telegram: перенаправляет только IP Telegram со всех устройств в доме через Xray (без настройки прокси на телефонах).",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onTgAllNet(true) }, modifier = Modifier.weight(1f)) {
-                        Text("✈️ Вкл на всю сеть")
+                        Icon(Icons.Rounded.Send, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Вкл на всю сеть")
                     }
                     OutlinedButton(onClick = { onTgAllNet(false) }, modifier = Modifier.weight(1f)) {
-                        Text("⏹ Выкл")
+                        Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Выкл")
                     }
                 }
                 HorizontalDivider()
@@ -1338,15 +1372,23 @@ fun ZapretTab(
                     Switch(checked = mtgUseXray, onCheckedChange = { mtgUseXray = it })
                 }
                 FilledTonalButton(onClick = onInstallMtg, modifier = Modifier.fillMaxWidth()) {
-                    Text("⚡ Установить MTProto (mtg, ~4.8 МБ)")
+                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Установить MTProto (mtg, ~4.8 МБ)")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { onStartMtg(mtgPort.toIntOrNull() ?: 4433, mtgDomain, mtgUseXray) },
                         modifier = Modifier.weight(1f)
-                    ) { Text("▶ Запустить") }
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Запустить")
+                    }
                     OutlinedButton(onClick = onStopMtg, modifier = Modifier.weight(1f)) {
-                        Text("⏹ Стоп")
+                        Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Стоп")
                     }
                 }
                 if (mtgLink.isNotBlank()) {
@@ -1365,14 +1407,22 @@ fun ZapretTab(
                                 } catch (_: Exception) {}
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("✈️ Открыть в TG") }
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Открыть в TG")
+                        }
                         OutlinedButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("MTProto", mtgLink))
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("📋 Копировать") }
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Копировать")
+                        }
                     }
                 }
             }
@@ -1419,10 +1469,14 @@ fun DiagnosticsTab(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onDiagnose, modifier = Modifier.weight(1f)) {
-                Text("🩺 Проверить")
+                Icon(Icons.Rounded.HealthAndSafety, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Проверить")
             }
             FilledTonalButton(onClick = { onRunFix("reset_rules") }, modifier = Modifier.weight(1f)) {
-                Text("🚑 Вернуть инет")
+                Icon(Icons.Rounded.Build, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Вернуть инет")
             }
         }
 

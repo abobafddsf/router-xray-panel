@@ -665,8 +665,8 @@
 
     <div style="padding:0 6px 12px">
       <div class="theme-switch" style="width:100%">
-        <button class="theme-btn" id="btnLight" style="flex:1" onclick="setTheme('light')">☀ Светлая</button>
-        <button class="theme-btn" id="btnDark" style="flex:1" onclick="setTheme('dark')">🌙 Тёмная</button>
+        <button class="theme-btn" id="btnLight" style="flex:1" onclick="setTheme('light')"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Z"/></svg> Светлая</button>
+        <button class="theme-btn" id="btnDark" style="flex:1" onclick="setTheme('dark')"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Z"/></svg> Тёмная</button>
       </div>
     </div>
 
@@ -743,8 +743,8 @@
     </div>
 
     <div class="sidebar-footer">
-      <button class="btn primary sm" style="flex:1" onclick="startVpn()">▶ Вкл</button>
-      <button class="btn danger sm" style="flex:1" onclick="stopVpn()">⏹ Выкл</button>
+      <button class="btn primary sm" style="flex:1" onclick="startVpn()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814l-3.5-2.5Z"/></svg> Вкл</button>
+      <button class="btn danger sm" style="flex:1" onclick="stopVpn()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.5 4.5h7v7h-7z"/></svg> Выкл</button>
     </div>
   </aside>
 
@@ -754,7 +754,7 @@
       <div class="pane-title">
         <span>Серверы VLESS</span>
         <div style="display:flex;gap:5px">
-          <button class="btn sm" id="btnPingAll" onclick="pingAllServers()">⚡ Пинг</button>
+          <button class="btn sm" id="btnPingAll" onclick="pingAllServers()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Пинг</button>
           <button class="btn sm" onclick="switchTab('subs')">+ Добавить</button>
         </div>
       </div>
@@ -781,10 +781,10 @@
       </span>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button id="updateBtn" class="btn sm" style="display:none;border-color:var(--blue);color:var(--blue)" onclick="applySelfUpdate()"></button>
-        <button id="restartBtn" class="btn primary sm" style="display:none" onclick="restartPanel()">🔄 Перезапустить панель</button>
-        <button class="btn sm" onclick="openBugModal()">🐞 Баг-репорт</button>
+        <button id="restartBtn" class="btn primary sm" style="display:none" onclick="restartPanel()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg> Перезапустить панель</button>
+        <button class="btn sm" onclick="openBugModal()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.72.22a.75.75 0 0 1 1.06 0l1 .999a3.488 3.488 0 0 1 2.441 0l.999-1a.75.75 0 1 1 1.06 1.061l-.687.687c.397.434.682.968.818 1.563h1.839a.75.75 0 0 1 0 1.5h-1.5v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.22c0 .62-.116 1.213-.328 1.76l1.358 1.358a.75.75 0 1 1-1.06 1.06l-1.087-1.086A4.502 4.502 0 0 1 3.5 11.75v-1.22H2a.75.75 0 0 1 0-1.5h1.5v-1.5H2a.75.75 0 0 1 0-1.5h1.839a3.48 3.48 0 0 1 .818-1.563L3.97 1.28a.75.75 0 0 1 .75-1.06Z"/></svg> Баг-репорт</button>
         <span class="label" id="topStatusBadge">Не проверено</span>
-        <button class="btn sm" onclick="checkRouterIp()">🌍 IP роутера</button>
+        <button class="btn sm" onclick="checkRouterIp()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg> IP роутера</button>
         <button class="btn sm" onclick="saveAndProbe()">Проверить роутер</button>
         <button class="btn primary sm" onclick="smartDeploy()">Применить на роутер</button>
       </div>
@@ -882,7 +882,7 @@
           <div class="gh-box-ftr">
             <span style="font-size:12px;color:var(--text-secondary)">Добавляйте резервы кликом по серверу слева и меняйте порядок стрелками ▲▼</span>
             <div style="display:flex;gap:8px">
-              <button class="btn" onclick="switchTab('ping'); pingAllServers();">⚡ Пинг-тест</button>
+              <button class="btn" onclick="switchTab('ping'); pingAllServers();"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Пинг-тест</button>
               <button class="btn primary" onclick="deploySelected()">Применить на роутер</button>
             </div>
           </div>
@@ -895,15 +895,15 @@
           </div>
           <div class="gh-box-body" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn sm" onclick="setAutostart(true)">🔁 Включить автозапуск</button>
+              <button class="btn sm" onclick="setAutostart(true)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg> Включить автозапуск</button>
               <button class="btn sm" onclick="setAutostart(false)">Выкл. автозапуск</button>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn sm" onclick="syncPush()">☁️ Сохранить на роутер</button>
-              <button class="btn sm" onclick="syncPull()">☁️ Загрузить с роутера</button>
+              <button class="btn sm" onclick="syncPush()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 2a.75.75 0 0 1 .53.22l3.25 3.25a.75.75 0 1 1-1.06 1.06L8.75 4.56v7.69a.75.75 0 0 1-1.5 0V4.56L5.28 6.53a.75.75 0 0 1-1.06-1.06l3.25-3.25A.75.75 0 0 1 8 2Z"/></svg> Сохранить на роутер</button>
+              <button class="btn sm" onclick="syncPull()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 14a.75.75 0 0 1-.53-.22L4.22 10.53a.75.75 0 1 1 1.06-1.06l1.97 1.97V3.75a.75.75 0 0 1 1.5 0v7.69l1.97-1.97a.75.75 0 1 1 1.06 1.06l-3.25 3.25A.75.75 0 0 1 8 14Z"/></svg> Загрузить с роутера</button>
               <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none" onchange="importBackupFile(event)" />
-              <button class="btn sm" onclick="exportBackup()">💾 Экспорт бэкапа</button>
-              <button class="btn sm" onclick="document.getElementById('backupFileInput').click()">📂 Импорт бэкапа</button>
+              <button class="btn sm" onclick="exportBackup()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M2 1.75C2 .784 2.784 0 3.75 0h7.586c.464 0 .909.184 1.237.513l1.914 1.914c.329.328.513.773.513 1.237v10.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V3.664a.25.25 0 0 0-.073-.177l-1.914-1.914a.25.25 0 0 0-.177-.073Z"/></svg> Экспорт бэкапа</button>
+              <button class="btn sm" onclick="document.getElementById('backupFileInput').click()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg> Импорт бэкапа</button>
             </div>
           </div>
         </div>
@@ -915,7 +915,7 @@
           <div class="gh-box-hdr">
             <span>Живая скорость трафика роутера (WAN Мбит/с) и внешний IP</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn sm" onclick="checkRouterIp()">🌍 Проверить IP</button>
+              <button class="btn sm" onclick="checkRouterIp()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg> Проверить IP</button>
               <button class="btn primary sm" id="btnSpeedToggle" onclick="toggleSpeedMonitor()">▶ Старт скорости</button>
             </div>
           </div>
@@ -960,12 +960,12 @@
           <div class="gh-box-hdr">
             <span>Сравнение пинга всех серверов</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn sm" onclick="pickFastestServer()">🏆 Выбрать самый быстрый</button>
-              <button class="btn primary sm" id="btnPingAll2" onclick="pingAllServers()">⚡ Проверить все серверы</button>
+              <button class="btn sm" onclick="pickFastestServer()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg> Выбрать самый быстрый</button>
+              <button class="btn primary sm" id="btnPingAll2" onclick="pingAllServers()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Проверить все серверы</button>
             </div>
           </div>
           <div class="gh-box-body" id="pingBarChart">
-            <div style="color:var(--text-secondary);font-size:13px">Нажмите «⚡ Проверить все серверы», чтобы замерить TCP-задержку до каждого сервера и построить график.</div>
+            <div style="color:var(--text-secondary);font-size:13px">Нажмите «<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Проверить все серверы», чтобы замерить TCP-задержку до каждого сервера и построить график.</div>
           </div>
         </div>
       </div>
@@ -984,7 +984,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn primary" onclick="setInspectedAsPrimary()">Назначить Основным</button>
               <button class="btn" id="inspBackupBtn" onclick="toggleInspectedBackup()">+ В резерв</button>
-              <button class="btn" onclick="pingSingleInspected()">⚡ Пинг</button>
+              <button class="btn" onclick="pingSingleInspected()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Пинг</button>
             </div>
             <div style="display:flex;gap:8px">
               <button class="btn danger" id="inspDeleteBtn" onclick="deleteInspectedServer()">Удалить</button>
@@ -1043,8 +1043,8 @@
             <span>Загрузить свой Xray config.json на роутер</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               <input type="file" id="jsonFileInput" accept=".json,.txt,application/json,text/plain" style="display:none" onchange="loadJsonFile(event)" />
-              <button class="btn sm" onclick="document.getElementById('jsonFileInput').click()">📂 Открыть .json / .txt</button>
-              <button class="btn sm" onclick="formatCustomJson()">✨ Форматировать</button>
+              <button class="btn sm" onclick="document.getElementById('jsonFileInput').click()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg> Открыть .json / .txt</button>
+              <button class="btn sm" onclick="formatCustomJson()">Форматировать</button>
               <button class="btn sm" onclick="document.getElementById('customJsonInput').value=''">Очистить</button>
             </div>
           </div>
@@ -1057,7 +1057,7 @@
           </div>
           <div class="gh-box-ftr">
             <span style="font-size:12px;color:var(--text-secondary)">IP серверов из outbounds автоматически исключаются из NAT, чтобы не было петель</span>
-            <button class="btn primary" onclick="deployCustomJson()">🚀 Загрузить JSON на роутер</button>
+            <button class="btn primary" onclick="deployCustomJson()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 2a.75.75 0 0 1 .53.22l3.25 3.25a.75.75 0 1 1-1.06 1.06L8.75 4.56v7.69a.75.75 0 0 1-1.5 0V4.56L5.28 6.53a.75.75 0 0 1-1.06-1.06l3.25-3.25A.75.75 0 0 1 8 2Z"/></svg> Загрузить JSON на роутер</button>
           </div>
         </div>
       </div>
@@ -1093,18 +1093,18 @@
           </div>
           <div class="gh-box-ftr">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn" onclick="installZapret()">⚡ Установить Zapret (1 клик)</button>
+              <button class="btn" onclick="installZapret()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Установить Zapret (1 клик)</button>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn primary" onclick="startZapret()">▶ Включить Zapret на всю сеть</button>
-              <button class="btn danger" onclick="stopZapret()">⏹ Выключить Zapret</button>
+              <button class="btn primary" onclick="startZapret()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814l-3.5-2.5Z"/></svg> Включить Zapret на всю сеть</button>
+              <button class="btn danger" onclick="stopZapret()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.5 4.5h7v7h-7z"/></svg> Выключить Zapret</button>
             </div>
           </div>
         </div>
 
         <div class="gh-box">
           <div class="gh-box-hdr">
-            <span>✈️ Telegram на ВСЮ сеть + MTProto-прокси (mtg v2 FakeTLS)</span>
+            <span><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z"/></svg> Telegram на ВСЮ сеть + MTProto-прокси (mtg v2 FakeTLS)</span>
             <span class="label blue">Telegram · Вся сеть</span>
           </div>
           <div class="gh-box-body" style="display:flex;flex-direction:column;gap:14px">
@@ -1114,8 +1114,8 @@
                 Перенаправляет только IP-подсети Telegram со всех Wi-Fi и LAN устройств дома в работающий Xray. Остальной интернет (банки, игры, сайты) идёт напрямую.
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn primary sm" onclick="toggleTgAllNet(true)">✈️ Включить Telegram на всю сеть</button>
-                <button class="btn sm" onclick="toggleTgAllNet(false)">⏹ Выключить</button>
+                <button class="btn primary sm" onclick="toggleTgAllNet(true)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z"/></svg> Включить Telegram на всю сеть</button>
+                <button class="btn sm" onclick="toggleTgAllNet(false)"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.5 4.5h7v7h-7z"/></svg> Выключить</button>
               </div>
             </div>
 
@@ -1139,14 +1139,14 @@
                 <span>Направлять MTProto через Xray SOCKS5 (127.0.0.1:10808 — рекомендуется в РФ)</span>
               </label>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-                <button class="btn sm" onclick="installMtg()">⚡ Установить MTProto (mtg)</button>
-                <button class="btn primary sm" onclick="startMtg()">▶ Запустить MTProto</button>
-                <button class="btn danger sm" onclick="stopMtg()">⏹ Остановить</button>
+                <button class="btn sm" onclick="installMtg()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Установить MTProto (mtg)</button>
+                <button class="btn primary sm" onclick="startMtg()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814l-3.5-2.5Z"/></svg> Запустить MTProto</button>
+                <button class="btn danger sm" onclick="stopMtg()"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.5 4.5h7v7h-7z"/></svg> Остановить</button>
               </div>
               <div id="mtgLinkBox" style="display:none;gap:8px;align-items:center">
                 <input id="mtgLinkInput" type="text" readonly class="mono" style="flex:1;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-canvas);color:var(--text-primary)" />
-                <button class="btn sm" onclick="copyMtgLink()">📋 Копировать</button>
-                <a id="mtgOpenLink" href="#" class="btn primary sm" style="text-decoration:none">✈️ Открыть</a>
+                <button class="btn sm" onclick="copyMtgLink()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> Копировать</button>
+                <a id="mtgOpenLink" href="#" class="btn primary sm" style="text-decoration:none"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z"/></svg> Открыть</a>
               </div>
             </div>
           </div>
@@ -1172,7 +1172,7 @@
           </div>
           <div class="gh-box-ftr">
             <span style="font-size:12px;color:var(--text-secondary)">После сохранения нажмите «Применить на роутер»</span>
-            <button class="btn primary" onclick="saveSplitTunnel()">💾 Сохранить исключения</button>
+            <button class="btn primary" onclick="saveSplitTunnel()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M2 1.75C2 .784 2.784 0 3.75 0h7.586c.464 0 .909.184 1.237.513l1.914 1.914c.329.328.513.773.513 1.237v10.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V3.664a.25.25 0 0 0-.073-.177l-1.914-1.914a.25.25 0 0 0-.177-.073Z"/></svg> Сохранить исключения</button>
           </div>
         </div>
 
@@ -1193,10 +1193,10 @@
           <div class="gh-box-hdr">
             <span>Умная диагностика роутера и быстрые фиксы</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn primary sm" onclick="runDiagnose()">🩺 Проверить проблемы</button>
-              <button class="btn sm" onclick="runFix('clean_ram_restart')">🧹 Очистить ОЗУ + рестарт</button>
-              <button class="btn danger sm" onclick="runFix('reset_rules')">🚑 Аварийно вернуть инет</button>
-              <button class="btn sm" onclick="copyDiagReport()">📋 Копировать отчёт</button>
+              <button class="btn primary sm" onclick="runDiagnose()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Z"/></svg> Проверить проблемы</button>
+              <button class="btn sm" onclick="runFix('clean_ram_restart')"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg> Очистить ОЗУ + рестарт</button>
+              <button class="btn danger sm" onclick="runFix('reset_rules')"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M5.433 2.304A4.492 4.492 0 0 0 3.5 6c0 1.598.832 3.002 2.09 3.802.518.328.929.923.902 1.64v.008l-.164 3.337a.75.75 0 1 1-1.498-.073l.163-3.33c.002-.085-.05-.216-.207-.316A5.996 5.996 0 0 1 2 6a5.993 5.993 0 0 1 2.567-4.92 1.482 1.482 0 0 1 1.673-.04c.462.296.76.827.76 1.423v2.82c0 .082.041.16.11.206l.75.51a.25.25 0 0 0 .28 0l.75-.51A.249.249 0 0 0 9 5.282V2.463c0-.596.298-1.127.76-1.423a1.482 1.482 0 0 1 1.673.04A5.993 5.993 0 0 1 14 6a5.996 5.996 0 0 1-2.786 5.068c-.157.1-.209.23-.207.315l.163 3.33a.752.752 0 0 1-1.094.714.75.75 0 0 1-.404-.64l-.164-3.345c-.027-.717.384-1.312.902-1.64A4.495 4.495 0 0 0 12.5 6a4.492 4.492 0 0 0-1.933-3.696c-.024.017-.067.067-.067.16v2.818a1.75 1.75 0 0 1-.767 1.448l-.75.51a1.75 1.75 0 0 1-1.966 0l-.75-.51A1.75 1.75 0 0 1 5.5 5.282V2.463c0-.092-.043-.142-.067-.159Z"/></svg> Аварийно вернуть инет</button>
+              <button class="btn sm" onclick="copyDiagReport()"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> Копировать отчёт</button>
             </div>
           </div>
           <div class="gh-box-body">
@@ -1209,7 +1209,7 @@
               <div class="stat-card"><div class="stat-lbl">Пакетов Wi-Fi</div><div class="stat-val" id="dPkts">—</div></div>
             </div>
             <div id="diagIssues" style="display:flex;flex-direction:column;gap:8px">
-              <div style="font-size:13px;color:var(--text-secondary)">Нажмите <strong>«🩺 Проверить проблемы»</strong> — панель сама проанализирует память, правила файрвола, OOM-сбои и логи роутера и предложит кнопки исправления в 1 клик.</div>
+              <div style="font-size:13px;color:var(--text-secondary)">Нажмите <strong>«<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Z"/></svg> Проверить проблемы»</strong> — панель сама проанализирует память, правила файрвола, OOM-сбои и логи роутера и предложит кнопки исправления в 1 клик.</div>
             </div>
           </div>
         </div>
@@ -1226,9 +1226,9 @@
           </div>
           <div class="gh-box-body">
             <div class="console" id="console">Готово к работе. Введите данные SSH роутера и нажмите «Проверить роутер».</div>
-            <div class="console hidden" id="consoleXray">Нажмите «🩺 Проверить проблемы», чтобы загрузить /tmp/xray.log с роутера.</div>
-            <div class="console hidden" id="consoleZapret">Нажмите «🩺 Проверить проблемы», чтобы загрузить /tmp/zapret.log с роутера.</div>
-            <div class="console hidden" id="consoleOom">Нажмите «🩺 Проверить проблемы», чтобы проверить OOM-события ядра (dmesg).</div>
+            <div class="console hidden" id="consoleXray">Нажмите «<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Z"/></svg> Проверить проблемы», чтобы загрузить /tmp/xray.log с роутера.</div>
+            <div class="console hidden" id="consoleZapret">Нажмите «<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Z"/></svg> Проверить проблемы», чтобы загрузить /tmp/zapret.log с роутера.</div>
+            <div class="console hidden" id="consoleOom">Нажмите «<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Z"/></svg> Проверить проблемы», чтобы проверить OOM-события ядра (dmesg).</div>
           </div>
         </div>
       </div>
@@ -1429,7 +1429,7 @@ async function saveAndProbe() {
       try {
         const sr = await api('/api/sync/pull', { method: 'POST' });
         if (sr && sr.ok) {
-          log('☁️ ' + sr.message);
+          log('[Sync] ' + sr.message);
           await loadState();
         }
       } catch (_) {}
@@ -1552,7 +1552,7 @@ async function pingAllServers() {
     toast(e.message, true);
   } finally {
     b1.disabled = false; b2.disabled = false;
-    b1.textContent = '⚡ Пинг'; b2.textContent = '⚡ Проверить все серверы';
+    b1.textContent = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Пинг'; b2.textContent = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Проверить все серверы';
   }
 }
 
@@ -1865,7 +1865,7 @@ function renderPingBars() {
   if (!el || !appState) return;
   const tested = appState.servers.filter(s => pingMap[s.id]);
   if (!tested.length) {
-    el.innerHTML = '<div style="color:var(--text-secondary);font-size:13px">Нажмите «⚡ Проверить все серверы», чтобы замерить TCP-задержку до каждого сервера и построить график.</div>';
+    el.innerHTML = '<div style="color:var(--text-secondary);font-size:13px">Нажмите «<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M9.504.43a1.516 1.516 0 0 1 2.437 1.713L10.415 5.5h2.123c1.57 0 2.346 1.909 1.22 3.004l-7.34 7.142a1.249 1.249 0 0 1-.871.354h-.302a1.25 1.25 0 0 1-1.157-1.723L5.633 10.5H3.462c-1.57 0-2.346-1.909-1.22-3.004L9.503.429Z"/></svg> Проверить все серверы», чтобы замерить TCP-задержку до каждого сервера и построить график.</div>';
     return;
   }
   tested.sort((a, b) => (pingMap[a.id].latency_ms ?? 99999) - (pingMap[b.id].latency_ms ?? 99999));
@@ -2027,7 +2027,7 @@ async function runDiagnose() {
     const box = document.getElementById('diagIssues');
     box.innerHTML = r.issues.map(iss => {
       const col = iss.severity === 'err' ? 'var(--red)' : iss.severity === 'warn' ? '#d29922' : 'var(--green)';
-      const ico = iss.severity === 'err' ? '❌' : iss.severity === 'warn' ? '⚠️' : '✅';
+      const ico = iss.severity === 'err' ? '[ERR]' : iss.severity === 'warn' ? '[WARN]' : '[OK]';
       return `
         <div class="sub-row" style="border-left:4px solid ${col};margin-bottom:0;align-items:center">
           <div style="min-width:0;flex:1">
@@ -2348,7 +2348,7 @@ async function applySelfUpdate() {
     toast(res.message);
     btn.style.display = 'none';
     const rbtn = document.getElementById('restartBtn');
-    rbtn.textContent = `🔄 Перезапустить панель (v${res.latest || availableUpdateVersion})`;
+    rbtn.textContent = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg> Перезапустить панель (v${res.latest || availableUpdateVersion})`;
     rbtn.style.display = 'inline-flex';
   } catch (e) {
     log('Ошибка автообновления: ' + e.message);
@@ -2681,7 +2681,7 @@ async function submitBugReport() {
     const fd = new FormData();
     fd.append('text', txt);
     fd.append('contact', contact);
-    fd.append('app_version', 'Windows Web Panel v0.7.2');
+    fd.append('app_version', 'Windows Web Panel v0.7.3');
     fd.append('platform', document.getElementById('topCrumbText').textContent || 'Windows');
     if (incLogs) {
       const c1 = document.getElementById('console')?.textContent || '';
@@ -2718,7 +2718,7 @@ async function submitBugReport() {
 <div id="bugModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:200;align-items:center;justify-content:center;padding:16px">
   <div class="gh-box" style="max-width:500px;width:100%;background:var(--bg-canvas);box-shadow:0 16px 48px rgba(0,0,0,.4)">
     <div class="gh-box-hdr">
-      <span>🐞 Сообщить о баге разработчику</span>
+      <span><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px"><path d="M4.72.22a.75.75 0 0 1 1.06 0l1 .999a3.488 3.488 0 0 1 2.441 0l.999-1a.75.75 0 1 1 1.06 1.061l-.687.687c.397.434.682.968.818 1.563h1.839a.75.75 0 0 1 0 1.5h-1.5v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.22c0 .62-.116 1.213-.328 1.76l1.358 1.358a.75.75 0 1 1-1.06 1.06l-1.087-1.086A4.502 4.502 0 0 1 3.5 11.75v-1.22H2a.75.75 0 0 1 0-1.5h1.5v-1.5H2a.75.75 0 0 1 0-1.5h1.839a3.48 3.48 0 0 1 .818-1.563L3.97 1.28a.75.75 0 0 1 .75-1.06Z"/></svg> Сообщить о баге разработчику</span>
       <button class="btn sm" onclick="closeBugModal()">✕</button>
     </div>
     <div class="gh-box-body" style="display:flex;flex-direction:column;gap:10px">
