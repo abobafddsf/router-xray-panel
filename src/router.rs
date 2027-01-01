@@ -1285,3 +1285,81 @@ echo "$WAN_JSON"
         "wan": wan_val
     }))
 }
+
+pub async fn push_sync_to_router(cfg: &RouterConfig, sync_payload: &serde_json::Value) -> Result<String> {
+    let (_plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
+    let data = serde_json::to_string(sync_payload)?;
+    run_ssh(cfg, &format!("mkdir -p '{base_dir}'")).await?;
+    upload_bytes(cfg, &format!("{base_dir}/panel_sync.json"), data.as_bytes()).await?;
+    Ok(format!("Подписки и серверы синхронизированы на роутер ({base_dir}/panel_sync.json)!"))
+}
+
+pub async fn pull_sync_from_router(cfg: &RouterConfig) -> Result<serde_json::Value> {
+    let (_plat, base_dir, _) = detect_platform_and_dir(cfg).await?;
+    let cmd = format!(
+        "if [ -f '{base_dir}/panel_sync.json' ]; then echo 'MODE=SYNC'; cat '{base_dir}/panel_sync.json'; elif [ -f '{base_dir}/config.json' ]; then echo 'MODE=CONFIG'; cat '{base_dir}/config.json'; else echo 'MODE=NONE'; fi"
+    );
+    let out = run_ssh(cfg, &cmd).await?;
+    let mut lines = out.lines();
+    let mode = lines.next().unwrap_or("MODE=NONE").trim();
+    let body: String = lines.collect::<Vec<_>>().join("\n");
+
+    if mode == "MODE=SYNC" {
+        let val: serde_json::Value = serde_json::from_str(body.trim())
+            .context("Не удалось прочитать panel_sync.json с роутера")?;
+        return Ok(serde_json::json!({ "mode": "sync", "data": val }));
+    }
+    if mode == "MODE=CONFIG" {
+        let cfg_val: serde_json::Value = serde_json::from_str(body.trim())
+            .context("Не удалось прочитать config.json с роутера")?;
+        let mut servers = Vec::new();
+        if let Some(outbounds) = cfg_val.get("outbounds").and_then(|v| v.as_array()) {
+            for (idx, ob) in outbounds.iter().enumerate() {
+                if ob.get("protocol").and_then(|p| p.as_str()) != Some("vless") {
+                    continue;
+                }
+                let Some(set) = ob.get("settings") else { continue };
+                let addr = set.get("address").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let port = set.get("port").and_then(|v| v.as_u64()).unwrap_or(443) as u16;
+                let uuid = set.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if addr.is_empty() || uuid.is_empty() { continue; }
+                let flow = set.get("flow").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let enc = set.get("encryption").and_then(|v| v.as_str()).unwrap_or("none").to_string();
+                let st = ob.get("streamSettings");
+                let net = st.and_then(|s| s.get("network")).and_then(|v| v.as_str()).unwrap_or("tcp").to_string();
+                let sec = st.and_then(|s| s.get("security")).and_then(|v| v.as_str()).unwrap_or("none").to_string();
+                let rset = st.and_then(|s| s.get("realitySettings"));
+                let sni = rset.and_then(|r| r.get("serverName")).and_then(|v| v.as_str())
+                    .or_else(|| st.and_then(|s| s.get("tlsSettings")).and_then(|t| t.get("serverName")).and_then(|v| v.as_str()))
+                    .unwrap_or("").to_string();
+                let fp = rset.and_then(|r| r.get("fingerprint")).and_then(|v| v.as_str()).unwrap_or("chrome").to_string();
+                let pbk = rset.and_then(|r| r.get("publicKey")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let sid = rset.and_then(|r| r.get("shortId")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let tag = ob.get("tag").and_then(|v| v.as_str()).unwrap_or("router-vless");
+                servers.push(crate::models::ServerNode {
+                    id: uuid::Uuid::new_v4().simple().to_string(),
+                    name: format!("Роутер #{}: {} ({})", idx + 1, tag, addr),
+                    raw_uri: String::new(),
+                    source_id: "router".to_string(),
+                    uuid,
+                    address: addr,
+                    port,
+                    flow,
+                    encryption: enc,
+                    security: sec,
+                    network: net,
+                    sni,
+                    fp,
+                    pbk,
+                    sid,
+                    spx: String::new(),
+                    path: "/".to_string(),
+                    host_header: String::new(),
+                    service_name: String::new(),
+                });
+            }
+        }
+        return Ok(serde_json::json!({ "mode": "config", "servers": servers }));
+    }
+    Ok(serde_json::json!({ "mode": "none" }))
+}

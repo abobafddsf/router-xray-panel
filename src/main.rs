@@ -336,7 +336,23 @@ async fn deploy_api(
     )
     .await
     {
-        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Ok(msg) => {
+            // Best-effort sync of subscriptions/servers to router so Android/other PCs can pull them
+            let sync_payload = {
+                let d = st.data.read().await;
+                json!({
+                    "subscriptions": d.subscriptions,
+                    "servers": d.servers,
+                    "primary_server_id": d.primary_server_id,
+                    "backup_server_ids": d.backup_server_ids,
+                    "bypass_ru_default": d.bypass_ru_default,
+                    "custom_direct_domains": d.custom_direct_domains,
+                    "bypass_macs": d.bypass_macs
+                })
+            };
+            let _ = router::push_sync_to_router(&cfg, &sync_payload).await;
+            (StatusCode::OK, Json(json!({ "ok": true, "message": msg })))
+        }
         Err(e) => api_err(e),
     }
 }
@@ -619,6 +635,82 @@ async fn update_restart_api() -> impl IntoResponse {
     )
 }
 
+async fn sync_push_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let (cfg, payload) = {
+        let d = st.data.read().await;
+        (
+            d.router.clone(),
+            json!({
+                "subscriptions": d.subscriptions,
+                "servers": d.servers,
+                "primary_server_id": d.primary_server_id,
+                "backup_server_ids": d.backup_server_ids,
+                "bypass_ru_default": d.bypass_ru_default,
+                "custom_direct_domains": d.custom_direct_domains,
+                "bypass_macs": d.bypass_macs
+            }),
+        )
+    };
+    match router::push_sync_to_router(&cfg, &payload).await {
+        Ok(msg) => (StatusCode::OK, Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => api_err(e),
+    }
+}
+
+async fn sync_pull_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::pull_sync_from_router(&cfg).await {
+        Ok(val) => {
+            let mode = val["mode"].as_str().unwrap_or("none");
+            if mode == "sync" {
+                let d_val = &val["data"];
+                let mut d = st.data.write().await;
+                if let Ok(subs) = serde_json::from_value(d_val["subscriptions"].clone()) {
+                    d.subscriptions = subs;
+                }
+                if let Ok(srvs) = serde_json::from_value(d_val["servers"].clone()) {
+                    d.servers = srvs;
+                }
+                d.primary_server_id = d_val["primary_server_id"].as_str().map(String::from);
+                if let Ok(b) = serde_json::from_value(d_val["backup_server_ids"].clone()) {
+                    d.backup_server_ids = b;
+                }
+                if let Some(bru) = d_val["bypass_ru_default"].as_bool() {
+                    d.bypass_ru_default = bru;
+                }
+                if let Ok(doms) = serde_json::from_value(d_val["custom_direct_domains"].clone()) {
+                    d.custom_direct_domains = doms;
+                }
+                if let Ok(macs) = serde_json::from_value(d_val["bypass_macs"].clone()) {
+                    d.bypass_macs = macs;
+                }
+                let cnt = d.servers.len();
+                let sub_cnt = d.subscriptions.len();
+                drop(d);
+                st.save().await;
+                (StatusCode::OK, Json(json!({ "ok": true, "message": format!("Подтянуто с роутера: {sub_cnt} подписок, {cnt} серверов!") })))
+            } else if mode == "config" {
+                if let Ok(srvs) = serde_json::from_value::<Vec<crate::models::ServerNode>>(val["servers"].clone()) {
+                    let cnt = srvs.len();
+                    if cnt > 0 {
+                        let mut d = st.data.write().await;
+                        d.primary_server_id = Some(srvs[0].id.clone());
+                        d.backup_server_ids = srvs.iter().skip(1).map(|s| s.id.clone()).collect();
+                        d.servers = srvs;
+                        drop(d);
+                        st.save().await;
+                        return (StatusCode::OK, Json(json!({ "ok": true, "message": format!("Импортировано {cnt} подключений из config.json роутера!") })));
+                    }
+                }
+                (StatusCode::OK, Json(json!({ "ok": true, "message": "На роутере не найдено сохранённых серверов." })))
+            } else {
+                (StatusCode::OK, Json(json!({ "ok": true, "message": "На роутере ещё нет сохранённой синхронизации." })))
+            }
+        }
+        Err(e) => api_err(e),
+    }
+}
+
 async fn export_backup_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
     let mut data = st.data.read().await.clone();
     // Do not leak SSH password in exported backup by default
@@ -801,6 +893,8 @@ async fn main() {
         .route("/api/update/restart", post(update_restart_api))
         .route("/api/backup/export", get(export_backup_api))
         .route("/api/backup/import", post(import_backup_api))
+        .route("/api/sync/push", post(sync_push_api))
+        .route("/api/sync/pull", post(sync_pull_api))
         .route("/api/subscriptions", post(add_subscription_api))
         .route("/api/subscriptions/:id/refresh", post(refresh_subscription_api))
         .route("/api/subscriptions/:id", delete(delete_subscription_api))

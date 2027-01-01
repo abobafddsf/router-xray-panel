@@ -780,4 +780,160 @@ dmesg 2>/dev/null | grep -iE 'out of memory|killed process|oom' | tail -n 10 || 
             else -> "Неизвестный фикс"
         }
     }
+
+    suspend fun pushSyncToRouter(state: AppState): String {
+        val status = probeRouter(state.router)
+        val baseDir = status.baseDir
+        val j = JSONObject()
+        val sa = JSONArray()
+        for (s in state.subscriptions) {
+            sa.put(JSONObject().apply {
+                put("id", s.id); put("name", s.name); put("url", s.url); put("server_count", s.serverCount)
+            })
+        }
+        j.put("subscriptions", sa)
+        val va = JSONArray()
+        for (s in state.servers) {
+            va.put(JSONObject().apply {
+                put("id", s.id); put("name", s.name); put("raw_uri", s.rawUri); put("source_id", s.sourceId)
+                put("uuid", s.uuid); put("address", s.address); put("port", s.port); put("flow", s.flow)
+                put("encryption", s.encryption); put("security", s.security); put("network", s.network)
+                put("sni", s.sni); put("fp", s.fp); put("pbk", s.pbk); put("sid", s.sid); put("spx", s.spx)
+                put("path", s.path); put("host_header", s.hostHeader); put("service_name", s.serviceName)
+            })
+        }
+        j.put("servers", va)
+        j.put("primary_server_id", state.primaryServerId ?: JSONObject.NULL)
+        j.put("backup_server_ids", JSONArray(state.backupServerIds))
+        j.put("bypass_ru_default", state.bypassRuDefault)
+        j.put("custom_direct_domains", JSONArray(state.customDirectDomains))
+        SshClient.runCommand(state.router, "mkdir -p '$baseDir'")
+        SshClient.uploadBytes(state.router, "$baseDir/panel_sync.json", j.toString().toByteArray())
+        return "Подписки и серверы сохранены на роутер!"
+    }
+
+    suspend fun pullSyncFromRouter(current: AppState): Pair<AppState, String> {
+        val status = probeRouter(current.router)
+        val baseDir = status.baseDir
+        val out = SshClient.runCommand(
+            current.router,
+            "if [ -f '$baseDir/panel_sync.json' ]; then echo 'MODE=SYNC'; cat '$baseDir/panel_sync.json'; elif [ -f '$baseDir/config.json' ]; then echo 'MODE=CONFIG'; cat '$baseDir/config.json'; else echo 'MODE=NONE'; fi"
+        )
+        val lines = out.lines()
+        val mode = lines.firstOrNull()?.trim() ?: "MODE=NONE"
+        val body = lines.drop(1).joinToString("\n").trim()
+
+        if (mode == "MODE=SYNC" && body.isNotEmpty()) {
+            val j = JSONObject(body)
+            val subs = mutableListOf<SubscriptionItem>()
+            val sa = j.optJSONArray("subscriptions") ?: JSONArray()
+            for (i in 0 until sa.length()) {
+                val o = sa.getJSONObject(i)
+                subs.add(
+                    SubscriptionItem(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        url = o.optString("url"),
+                        serverCount = o.optInt("server_count", o.optInt("serverCount", 0))
+                    )
+                )
+            }
+            val srvs = mutableListOf<ServerNode>()
+            val va = j.optJSONArray("servers") ?: JSONArray()
+            for (i in 0 until va.length()) {
+                val o = va.getJSONObject(i)
+                srvs.add(
+                    ServerNode(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        rawUri = o.optString("raw_uri", o.optString("rawUri", "")),
+                        sourceId = o.optString("source_id", o.optString("sourceId", "manual")),
+                        uuid = o.optString("uuid"),
+                        address = o.optString("address"),
+                        port = o.optInt("port", 443),
+                        flow = o.optString("flow", ""),
+                        encryption = o.optString("encryption", "none"),
+                        security = o.optString("security", "none"),
+                        network = o.optString("network", "tcp"),
+                        sni = o.optString("sni", ""),
+                        fp = o.optString("fp", "chrome"),
+                        pbk = o.optString("pbk", ""),
+                        sid = o.optString("sid", ""),
+                        spx = o.optString("spx", ""),
+                        path = o.optString("path", "/"),
+                        hostHeader = o.optString("host_header", o.optString("hostHeader", "")),
+                        serviceName = o.optString("service_name", o.optString("serviceName", ""))
+                    )
+                )
+            }
+            val backups = mutableListOf<String>()
+            val ba = j.optJSONArray("backup_server_ids") ?: JSONArray()
+            for (i in 0 until ba.length()) backups.add(ba.getString(i))
+            val doms = mutableListOf<String>()
+            val da = j.optJSONArray("custom_direct_domains") ?: JSONArray()
+            for (i in 0 until da.length()) doms.add(da.getString(i))
+            val prim = if (j.isNull("primary_server_id")) null else j.optString("primary_server_id").ifEmpty { null }
+
+            val next = current.copy(
+                subscriptions = subs,
+                servers = srvs,
+                primaryServerId = prim,
+                backupServerIds = backups,
+                bypassRuDefault = j.optBoolean("bypass_ru_default", current.bypassRuDefault),
+                customDirectDomains = doms
+            )
+            return next to "Подтянуто с роутера: ${subs.size} подписок, ${srvs.size} серверов!"
+        }
+
+        if (mode == "MODE=CONFIG" && body.isNotEmpty()) {
+            val j = JSONObject(body)
+            val obs = j.optJSONArray("outbounds") ?: JSONArray()
+            val srvs = mutableListOf<ServerNode>()
+            for (i in 0 until obs.length()) {
+                val ob = obs.getJSONObject(i)
+                if (!ob.optString("protocol").equals("vless", ignoreCase = true)) continue
+                val set = ob.optJSONObject("settings") ?: continue
+                val addr = set.optString("address")
+                val port = set.optInt("port", 443)
+                val uuid = set.optString("id")
+                if (addr.isEmpty() || uuid.isEmpty()) continue
+                val st = ob.optJSONObject("streamSettings")
+                val rset = st?.optJSONObject("realitySettings")
+                val tset = st?.optJSONObject("tlsSettings")
+                val tag = ob.optString("tag", "router-vless")
+                srvs.add(
+                    ServerNode(
+                        id = java.util.UUID.randomUUID().toString().replace("-", ""),
+                        name = "Роутер #${srvs.size + 1}: $tag ($addr)",
+                        rawUri = "",
+                        sourceId = "router",
+                        uuid = uuid,
+                        address = addr,
+                        port = port,
+                        flow = set.optString("flow", ""),
+                        encryption = set.optString("encryption", "none"),
+                        security = st?.optString("security", "none") ?: "none",
+                        network = st?.optString("network", "tcp") ?: "tcp",
+                        sni = rset?.optString("serverName", "")?.ifEmpty { tset?.optString("serverName", "") ?: "" } ?: "",
+                        fp = rset?.optString("fingerprint", "chrome") ?: "chrome",
+                        pbk = rset?.optString("publicKey", "") ?: "",
+                        sid = rset?.optString("shortId", "") ?: "",
+                        spx = rset?.optString("spiderX", "") ?: "",
+                        path = "/",
+                        hostHeader = "",
+                        serviceName = ""
+                    )
+                )
+            }
+            if (srvs.isNotEmpty()) {
+                val next = current.copy(
+                    servers = srvs,
+                    primaryServerId = srvs.first().id,
+                    backupServerIds = srvs.drop(1).map { it.id }
+                )
+                return next to "Импортировано ${srvs.size} подключений из config.json роутера!"
+            }
+        }
+        return current to "На роутере не найдено сохранённых подписок или config.json."
+    }
 }

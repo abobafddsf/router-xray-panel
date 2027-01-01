@@ -898,6 +898,8 @@
               <button class="btn sm" onclick="setAutostart(false)">Выкл. автозапуск</button>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn sm" onclick="syncPush()">☁️ Сохранить на роутер</button>
+              <button class="btn sm" onclick="syncPull()">☁️ Загрузить с роутера</button>
               <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none" onchange="importBackupFile(event)" />
               <button class="btn sm" onclick="exportBackup()">💾 Экспорт бэкапа</button>
               <button class="btn sm" onclick="document.getElementById('backupFileInput').click()">📂 Импорт бэкапа</button>
@@ -1372,6 +1374,15 @@ async function saveAndProbe() {
     }
     log(`[${s.platform}] Роутер проверен (${s.arch}, свободно ${s.storage_free}).\nebtables:\n${s.ebt_packets}\niptables NAT:\n${s.nat_packets}`);
     toast('Роутер проверен!');
+    if (!appState || !appState.servers || appState.servers.length === 0) {
+      try {
+        const sr = await api('/api/sync/pull', { method: 'POST' });
+        if (sr && sr.ok) {
+          log('☁️ ' + sr.message);
+          await loadState();
+        }
+      } catch (_) {}
+    }
   } catch (e) {
     document.getElementById('sideDot').className = 'dot err';
     const topBadge = document.getElementById('topStatusBadge');
@@ -2325,6 +2336,25 @@ async function setAutostart(enable) {
     log('Ошибка автозапуска: ' + e.message);
     toast(e.message, true);
   }
+}
+
+async function syncPush() {
+  try {
+    await saveRouterConfig();
+    const res = await api('/api/sync/push', { method: 'POST' });
+    log(res.message);
+    toast(res.message);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function syncPull() {
+  try {
+    await saveRouterConfig();
+    const res = await api('/api/sync/pull', { method: 'POST' });
+    log(res.message);
+    toast(res.message);
+    await loadState();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function exportBackup() {

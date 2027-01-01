@@ -210,7 +210,29 @@ fun RouterPanelApp(
                                     ?: st.wifiInterfaces.first()
                                 updateState { it.copy(router = it.router.copy(wifiInterface = iot.iface)) }
                             }
-                            "Роутер проверен: ${st.platform} (${st.arch}), свободно ${st.storageFree}"
+                            var syncMsg = ""
+                            if (state.servers.isEmpty()) {
+                                try {
+                                    val (synced, sm) = RouterEngine.pullSyncFromRouter(state)
+                                    if (synced.servers.isNotEmpty()) {
+                                        updateState { synced }
+                                        syncMsg = "\n$sm"
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            "Роутер проверен: ${st.platform} (${st.arch}), свободно ${st.storageFree}$syncMsg"
+                        }
+                    },
+                    onSyncPull = {
+                        runTask("Подтягиваю подписки и подключения с роутера...") {
+                            val (synced, msg) = RouterEngine.pullSyncFromRouter(state)
+                            updateState { synced }
+                            msg
+                        }
+                    },
+                    onSyncPush = {
+                        runTask("Сохраняю подписки и серверы на роутер...") {
+                            RouterEngine.pushSyncToRouter(state)
                         }
                     },
                     onInstallXray = {
@@ -347,6 +369,7 @@ fun RouterPanelApp(
                                 val msg = RouterEngine.deployServers(
                                     state.router, primary, backups, state.bypassRuDefault, state.customDirectDomains
                                 )
+                                try { RouterEngine.pushSyncToRouter(state) } catch (_: Exception) {}
                                 routerStatus = RouterEngine.probeRouter(state.router)
                                 msg
                             }
@@ -423,6 +446,8 @@ fun RouterTab(
     lastLog: String,
     onRouterChange: (RouterConfig) -> Unit,
     onProbe: () -> Unit,
+    onSyncPull: () -> Unit,
+    onSyncPush: () -> Unit,
     onInstallXray: () -> Unit,
     onStartVpn: () -> Unit,
     onStopVpn: () -> Unit,
@@ -566,6 +591,14 @@ fun RouterTab(
                     }
                     OutlinedButton(onClick = { onAutostart(true) }, modifier = Modifier.weight(1f)) {
                         Text("Автозапуск")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onSyncPull, modifier = Modifier.weight(1f)) {
+                        Text("☁️ С роутера")
+                    }
+                    OutlinedButton(onClick = onSyncPush, modifier = Modifier.weight(1f)) {
+                        Text("☁️ На роутер")
                     }
                 }
             }
