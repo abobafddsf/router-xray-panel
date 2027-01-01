@@ -1,10 +1,17 @@
 package com.routerxray.panel
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,11 +31,154 @@ data class UpdateInfo(
     val notes: String
 )
 
+data class ChangelogEntry(
+    val version: String,
+    val title: String,
+    val items: List<String>
+)
+
 object AppUpdater {
     private const val REPO_LATEST_WEB = "https://github.com/abobafddsf/router-xray-panel/releases/latest"
     private const val REPO_API = "https://api.github.com/repos/abobafddsf/router-xray-panel/releases/latest"
     private const val FALLBACK_RELEASES = "https://github.com/abobafddsf/router-xray-panel/releases"
     private const val APK_ASSET_NAME = "router-xray-panel-android.apk"
+    private const val NOTIF_CHANNEL_ID = "router_xray_updates"
+    private const val NOTIF_ID = 7074
+
+    val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            version = "0.7.4",
+            title = "Уведомления об обновлениях и история изменений",
+            items = listOf(
+                "Системные уведомления Android в шторке при выходе новой версии.",
+                "Показ списка исправлений (Changelog) прямо в баннере обновления перед загрузкой.",
+                "Окно «История версий» в шапке приложения со списком всех фиксов."
+            )
+        ),
+        ChangelogEntry(
+            version = "0.7.3",
+            title = "Чистый дизайн без эмодзи",
+            items = listOf(
+                "В Android APK все эмодзи заменены на векторные Material Icons Rounded.",
+                "В Windows-панели все эмодзи заменены на векторные SVG-иконки в стиле GitHub."
+            )
+        ),
+        ChangelogEntry(
+            version = "0.7.2",
+            title = "Локальный доступ к роутеру из VPN Wi-Fi",
+            items = listOf(
+                "Разрешён локальный SSH к роутеру даже при подключении к VPN / IoT Wi-Fi сети.",
+                "Локальные имена (router.asus.com) резолвятся напрямую в шлюз Wi-Fi, минуя внешний DNS.",
+                "Установка Xray, Zapret и MTProto переведена на безлимитный редирект GitHub (без HTTP 403)."
+            )
+        ),
+        ChangelogEntry(
+            version = "0.7.1",
+            title = "Фикс SSH на Android 14/15",
+            items = listOf(
+                "Привязка локального SSH-сокета к Wi-Fi интерфейсу (исправлен timeout: socket is not established).",
+                "Автоопределение IP шлюза текущей Wi-Fi сети + кнопка авто-IP в поле адреса."
+            )
+        ),
+        ChangelogEntry(
+            version = "0.7.0",
+            title = "Telegram на всю сеть + MTProto (mtg)",
+            items = listOf(
+                "Авто-Telegram на всю сеть (перенаправление только IP-подсетей Telegram через Xray).",
+                "Встроенный MTProto-прокси (9seconds/mtg FakeTLS) на роутере со ссылкой tg://proxy."
+            )
+        ),
+        ChangelogEntry(
+            version = "0.6.6",
+            title = "Подробные диагностические логи в баг-репортах",
+            items = listOf(
+                "Автосбор системного SSH-дампа роутера, правил iptables/ebtables и логов при отправке репорта.",
+                "Автоматическая очистка паролей, UUID и ключей перед отправкой."
+            )
+        )
+    )
+
+    fun showUpdateNotification(context: Context, info: UpdateInfo) {
+        if (!info.hasUpdate) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Обновления приложения",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Уведомления о выходе новых версий Router Xray Panel"
+            }
+            nm.createNotificationChannel(ch)
+        }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val summary = info.notes.lines().firstOrNull { it.isNotBlank() }?.take(140)
+            ?: "Нажмите, чтобы скачать и установить v${info.latestVersion}."
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, NOTIF_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        val notif = builder
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Доступно обновление v${info.latestVersion}")
+            .setContentText(summary)
+            .setStyle(Notification.BigTextStyle().bigText(info.notes.ifBlank { summary }))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(NOTIF_ID, notif)
+    }
+
+    private fun fetchReleaseNotesFromWeb(releaseUrl: String): String {
+        return try {
+            val req = Request.Builder()
+                .url(releaseUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) RouterXrayPanel")
+                .header("Cache-Control", "no-cache")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
+                val html = resp.body?.string() ?: return ""
+                val startIdx = html.indexOf("class=\"markdown-body")
+                if (startIdx < 0) return ""
+                val gt = html.indexOf('>', startIdx)
+                if (gt < 0) return ""
+                val endIdx = html.indexOf("</div>", gt)
+                if (endIdx < 0) return ""
+                val raw = html.substring(gt + 1, endIdx)
+                raw.replace(Regex("<li[^>]*>"), "\n- ")
+                    .replace(Regex("<br\\s*/?>"), "\n")
+                    .replace(Regex("</p>|</h2>|</h3>"), "\n")
+                    .replace(Regex("<[^>]+>"), "")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && !it.startsWith("Файлы релиза") && !it.contains("router-xray-panel-") }
+                    .take(8)
+                    .joinToString("\n")
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -74,14 +224,17 @@ object AppUpdater {
                     val rawTag = loc.substring(idx + marker.length).substringBefore("?").substringBefore("#").trim()
                     val cleanVer = rawTag.removePrefix("v")
                     if (cleanVer.isNotBlank()) {
+                        val relUrl = if (loc.startsWith("http")) loc else "https://github.com$loc"
                         val apkUrl = "https://github.com/abobafddsf/router-xray-panel/releases/download/$rawTag/$APK_ASSET_NAME"
+                        val newer = isNewerVersion(current, cleanVer)
+                        val notes = if (newer) fetchReleaseNotesFromWeb(relUrl) else ""
                         return@withContext UpdateInfo(
                             currentVersion = current,
                             latestVersion = cleanVer,
-                            hasUpdate = isNewerVersion(current, cleanVer),
+                            hasUpdate = newer,
                             apkUrl = apkUrl,
-                            releaseUrl = if (loc.startsWith("http")) loc else "https://github.com$loc",
-                            notes = ""
+                            releaseUrl = relUrl,
+                            notes = notes
                         )
                     }
                 }

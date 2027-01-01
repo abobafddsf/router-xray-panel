@@ -1,12 +1,15 @@
 package com.routerxray.panel
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -103,6 +106,7 @@ fun RouterPanelApp(
     var downloadedApkFile by remember { mutableStateOf<File?>(null) }
 
     var showBugDialog by remember { mutableStateOf(false) }
+    var showChangelogDialog by remember { mutableStateOf(false) }
     var bugText by remember { mutableStateOf("") }
     var bugContact by remember { mutableStateOf("") }
     var bugIncludeLogs by remember { mutableStateOf(true) }
@@ -114,6 +118,14 @@ fun RouterPanelApp(
     ) { uris ->
         if (uris.isNotEmpty()) {
             bugMediaUris = (bugMediaUris + uris).distinct().take(5)
+        }
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            updateInfo?.let { if (it.hasUpdate) AppUpdater.showUpdateNotification(context, it) }
         }
     }
 
@@ -138,6 +150,7 @@ fun RouterPanelApp(
                 updateInfo = info
                 if (info.hasUpdate) {
                     updateDismissed = false
+                    AppUpdater.showUpdateNotification(context, info)
                     if (manual) showMsg("Доступно обновление v${info.latestVersion}!")
                 } else if (manual) {
                     showMsg("Установлена последняя версия v${info.currentVersion}")
@@ -190,6 +203,13 @@ fun RouterPanelApp(
     }
 
     LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         if (state.servers.isEmpty() && state.router.host == "192.168.50.1") {
             val gw = SshClient.detectWifiGateway()
             if (!gw.isNullOrBlank() && gw != state.router.host) {
@@ -238,6 +258,12 @@ fun RouterPanelApp(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showChangelogDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "История изменений"
+                        )
+                    }
                     IconButton(onClick = { showBugDialog = true }) {
                         Icon(
                             imageVector = Icons.Rounded.BugReport,
@@ -376,6 +402,14 @@ fun RouterPanelApp(
                                     )
                                 }
                             }
+                        }
+
+                        if (upd.notes.isNotBlank() && !updateDownloading) {
+                            Text(
+                                text = upd.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                            )
                         }
 
                         if (updateDownloading) {
@@ -824,6 +858,45 @@ fun RouterPanelApp(
             dismissButton = {
                 TextButton(enabled = !bugSending, onClick = { showBugDialog = false }) {
                     Text("Отмена")
+                }
+            }
+        )
+    }
+
+    if (showChangelogDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangelogDialog = false },
+            icon = { Icon(Icons.Rounded.History, contentDescription = null) },
+            title = { Text("История изменений (v${BuildConfig.VERSION_NAME})") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppUpdater.LOCAL_CHANGELOG.forEach { entry ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "v${entry.version} — ${entry.title}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            entry.items.forEach { item ->
+                                Text(
+                                    text = "• $item",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showChangelogDialog = false }) {
+                    Text("Закрыть")
                 }
             }
         )
