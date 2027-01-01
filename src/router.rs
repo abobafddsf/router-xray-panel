@@ -238,29 +238,55 @@ pub async fn install_xray_on_router(cfg: &RouterConfig) -> Result<String> {
     let base_dir = status.base_dir.clone();
     let asset_name = xray_asset_for_arch(&status.arch)?;
 
+    let no_redir = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 RouterXrayPanel")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let mut tag = String::new();
+    if let Ok(resp) = no_redir
+        .get("https://github.com/XTLS/Xray-core/releases/latest")
+        .send()
+        .await
+    {
+        if let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok()) {
+            if let Some(idx) = loc.find("/releases/tag/") {
+                tag = loc[idx + "/releases/tag/".len()..]
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+    }
+
     let client = reqwest::Client::builder()
-        .user_agent("router-xray-panel/0.2")
+        .user_agent("router-xray-panel/0.7")
         .timeout(std::time::Duration::from_secs(120))
         .build()?;
 
-    let release: serde_json::Value = client
-        .get("https://api.github.com/repos/XTLS/Xray-core/releases/latest")
-        .send()
-        .await?
-        .json()
-        .await
-        .context("Не удалось получить список релизов Xray-core с GitHub")?;
-
-    let tag = release["tag_name"].as_str().unwrap_or("latest").to_string();
-    let download_url = release["assets"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .find(|a| a["name"].as_str() == Some(asset_name))
-                .and_then(|a| a["browser_download_url"].as_str())
-        })
-        .ok_or_else(|| anyhow!("Файл {asset_name} не найден в последнем релизе Xray-core"))?
-        .to_string();
+    let download_url = if !tag.is_empty() {
+        format!("https://github.com/XTLS/Xray-core/releases/download/{tag}/{asset_name}")
+    } else {
+        let release: serde_json::Value = client
+            .get("https://api.github.com/repos/XTLS/Xray-core/releases/latest")
+            .send()
+            .await?
+            .json()
+            .await
+            .context("Не удалось получить список релизов Xray-core с GitHub")?;
+        tag = release["tag_name"].as_str().unwrap_or("latest").to_string();
+        release["assets"]
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|a| a["name"].as_str() == Some(asset_name))
+                    .and_then(|a| a["browser_download_url"].as_str())
+            })
+            .ok_or_else(|| anyhow!("Файл {asset_name} не найден в последнем релизе Xray-core"))?
+            .to_string()
+    };
 
     let zip_bytes = client
         .get(&download_url)
@@ -435,6 +461,7 @@ while iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DRO
                 .collect::<Vec<_>>()
                 .join("\n");
 
+            let ssh_port = if cfg.port == 0 { 22 } else { cfg.port };
             let start = format!(
                 r#"#!/bin/sh
 {base_dir}/stop.sh
@@ -477,6 +504,7 @@ iptables -t nat -I PREROUTING 2 -m mark --mark 0x4800/0x4800 -p tcp -j XRAY_IOT
 
 iptables -I INPUT 1 -m mark --mark 0x4800/0x4800 -p tcp --dport 12345 -j ACCEPT
 iptables -I INPUT 2 -m mark --mark 0x4800/0x4800 -p udp --dport 1053 -j ACCEPT
+iptables -I INPUT 3 -m mark --mark 0x4800/0x4800 -p tcp --dport {ssh_port} -j ACCEPT
 iptables -I FORWARD 1 -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP
 "#
             );

@@ -251,6 +251,7 @@ iptables -t nat -I PREROUTING 1 -m mark --mark 0x4800/0x4800 -p udp --dport 53 -
 iptables -t nat -I PREROUTING 2 -m mark --mark 0x4800/0x4800 -p tcp -j XRAY_IOT
 iptables -I INPUT 1 -m mark --mark 0x4800/0x4800 -p tcp --dport 12345 -j ACCEPT
 iptables -I INPUT 2 -m mark --mark 0x4800/0x4800 -p udp --dport 1053 -j ACCEPT
+iptables -I INPUT 3 -m mark --mark 0x4800/0x4800 -p tcp --dport ${cfg.port} -j ACCEPT
 iptables -I FORWARD 1 -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP
 """
         } else {
@@ -289,23 +290,40 @@ iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
 
         val status = probeRouter(cfg)
         val assetName = xrayAssetForArch(status.arch)
-        val relReq = Request.Builder()
-            .url("https://api.github.com/repos/XTLS/Xray-core/releases/latest")
-            .header("User-Agent", "router-xray-panel-android")
-            .build()
-        val relJson = VlessEngine.httpClient.newCall(relReq).execute().use { r ->
-            if (!r.isSuccessful) throw RuntimeException("GitHub API HTTP ${r.code}")
-            JSONObject(r.body?.string() ?: "{}")
-        }
-        val tag = relJson.optString("tag_name", "latest")
-        val assets = relJson.optJSONArray("assets") ?: JSONArray()
-        var dlUrl = ""
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            if (a.optString("name") == assetName) {
-                dlUrl = a.optString("browser_download_url")
-                break
+        var tag = ""
+        try {
+            val noRedir = VlessEngine.httpClient.newBuilder().followRedirects(false).build()
+            noRedir.newCall(
+                Request.Builder().url("https://github.com/XTLS/Xray-core/releases/latest")
+                    .header("User-Agent", "Mozilla/5.0 RouterXrayPanel").build()
+            ).execute().use { r ->
+                val loc = r.header("Location") ?: ""
+                val idx = loc.indexOf("/releases/tag/")
+                if (idx >= 0) tag = loc.substring(idx + 14).substringBefore("?").substringBefore("#").trim()
             }
+        } catch (_: Exception) {}
+        val dlUrl = if (tag.isNotEmpty()) {
+            "https://github.com/XTLS/Xray-core/releases/download/$tag/$assetName"
+        } else {
+            val relReq = Request.Builder()
+                .url("https://api.github.com/repos/XTLS/Xray-core/releases/latest")
+                .header("User-Agent", "router-xray-panel-android")
+                .build()
+            val relJson = VlessEngine.httpClient.newCall(relReq).execute().use { r ->
+                if (!r.isSuccessful) throw RuntimeException("GitHub API HTTP ${r.code}")
+                JSONObject(r.body?.string() ?: "{}")
+            }
+            tag = relJson.optString("tag_name", "latest")
+            val assets = relJson.optJSONArray("assets") ?: JSONArray()
+            var found = ""
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name") == assetName) {
+                    found = a.optString("browser_download_url")
+                    break
+                }
+            }
+            found
         }
         if (dlUrl.isEmpty()) throw RuntimeException("Файл $assetName не найден в релизе Xray")
 
@@ -582,20 +600,36 @@ iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
         val dir = zapretDirFor(status)
         val archDir = nfqwsArchDir(status.arch)
 
-        val relJson = VlessEngine.httpClient.newCall(
-            Request.Builder().url("https://api.github.com/repos/bol-van/zapret/releases/latest")
-                .header("User-Agent", "router-xray-panel-android").build()
-        ).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
-
-        val tag = relJson.optString("tag_name", "latest")
-        val assets = relJson.optJSONArray("assets") ?: JSONArray()
-        var dlUrl = ""
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            if (a.optString("name").endsWith("openwrt-embedded.tar.gz")) {
-                dlUrl = a.optString("browser_download_url")
-                break
+        var tag = ""
+        try {
+            val noRedir = VlessEngine.httpClient.newBuilder().followRedirects(false).build()
+            noRedir.newCall(
+                Request.Builder().url("https://github.com/bol-van/zapret/releases/latest")
+                    .header("User-Agent", "Mozilla/5.0 RouterXrayPanel").build()
+            ).execute().use { r ->
+                val loc = r.header("Location") ?: ""
+                val idx = loc.indexOf("/releases/tag/")
+                if (idx >= 0) tag = loc.substring(idx + 14).substringBefore("?").substringBefore("#").trim()
             }
+        } catch (_: Exception) {}
+        val dlUrl = if (tag.isNotEmpty()) {
+            "https://github.com/bol-van/zapret/releases/download/$tag/zapret-$tag-openwrt-embedded.tar.gz"
+        } else {
+            val relJson = VlessEngine.httpClient.newCall(
+                Request.Builder().url("https://api.github.com/repos/bol-van/zapret/releases/latest")
+                    .header("User-Agent", "router-xray-panel-android").build()
+            ).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
+            tag = relJson.optString("tag_name", "latest")
+            val assets = relJson.optJSONArray("assets") ?: JSONArray()
+            var found = ""
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                if (a.optString("name").endsWith("openwrt-embedded.tar.gz")) {
+                    found = a.optString("browser_download_url")
+                    break
+                }
+            }
+            found
         }
         if (dlUrl.isEmpty()) throw RuntimeException("openwrt-embedded.tar.gz не найден")
 

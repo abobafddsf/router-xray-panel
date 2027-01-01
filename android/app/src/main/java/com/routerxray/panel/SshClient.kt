@@ -84,8 +84,19 @@ object SshClient {
     }
 
     private fun openSession(cfg: RouterConfig, connectTimeoutMs: Int): Session {
-        val host = cfg.host.trim()
-        if (host.isBlank()) throw IllegalArgumentException("IP роутера не указан")
+        val rawHost = cfg.host.trim()
+        if (rawHost.isBlank()) throw IllegalArgumentException("IP роутера не указан")
+
+        // If user entered a local router hostname (e.g. router.asus.com) while connected
+        // to a VPN Wi-Fi whose DNS goes to 1.1.1.1, resolve directly to the Wi-Fi gateway IPv4.
+        val host = if (rawHost.equals("router.asus.com", ignoreCase = true) ||
+            rawHost.equals("my.keenetic.net", ignoreCase = true) ||
+            rawHost.endsWith(".local", ignoreCase = true)
+        ) {
+            detectWifiGateway() ?: rawHost
+        } else {
+            rawHost
+        }
 
         val jsch = JSch()
         val session = jsch.getSession(cfg.username.ifBlank { "admin" }, host, cfg.port)

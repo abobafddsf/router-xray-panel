@@ -64,6 +64,7 @@ object AppUpdater {
             val webReq = Request.Builder()
                 .url(REPO_LATEST_WEB)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) RouterXrayPanel/$current")
+                .header("Cache-Control", "no-cache")
                 .build()
             noRedirectClient.newCall(webReq).execute().use { resp ->
                 val loc = resp.header("Location") ?: resp.request.url.toString()
