@@ -25,13 +25,21 @@ data class UpdateInfo(
 )
 
 object AppUpdater {
+    private const val REPO_LATEST_WEB = "https://github.com/abobafddsf/router-xray-panel/releases/latest"
     private const val REPO_API = "https://api.github.com/repos/abobafddsf/router-xray-panel/releases/latest"
     private const val FALLBACK_RELEASES = "https://github.com/abobafddsf/router-xray-panel/releases"
+    private const val APK_ASSET_NAME = "router-xray-panel-android.apk"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
+        .build()
+
+    private val noRedirectClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
         .build()
 
     fun isNewerVersion(current: String, latest: String): Boolean {
@@ -49,6 +57,38 @@ object AppUpdater {
 
     suspend fun checkForUpdate(): UpdateInfo = withContext(Dispatchers.IO) {
         val current = BuildConfig.VERSION_NAME
+
+        // Primary method: GitHub web redirect /releases/latest -> /releases/tag/vX.Y.Z
+        // Has NO 60 req/hr API rate limit (never hits HTTP 403 on shared/VPN/mobile IPs).
+        try {
+            val webReq = Request.Builder()
+                .url(REPO_LATEST_WEB)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) RouterXrayPanel/$current")
+                .build()
+            noRedirectClient.newCall(webReq).execute().use { resp ->
+                val loc = resp.header("Location") ?: resp.request.url.toString()
+                val marker = "/releases/tag/"
+                val idx = loc.indexOf(marker)
+                if (idx >= 0) {
+                    val rawTag = loc.substring(idx + marker.length).substringBefore("?").substringBefore("#").trim()
+                    val cleanVer = rawTag.removePrefix("v")
+                    if (cleanVer.isNotBlank()) {
+                        val apkUrl = "https://github.com/abobafddsf/router-xray-panel/releases/download/$rawTag/$APK_ASSET_NAME"
+                        return@withContext UpdateInfo(
+                            currentVersion = current,
+                            latestVersion = cleanVer,
+                            hasUpdate = isNewerVersion(current, cleanVer),
+                            apkUrl = apkUrl,
+                            releaseUrl = if (loc.startsWith("http")) loc else "https://github.com$loc",
+                            notes = ""
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to GitHub API fallback
+        }
+
         val req = Request.Builder()
             .url(REPO_API)
             .header("User-Agent", "router-xray-panel-android/$current")
@@ -56,11 +96,12 @@ object AppUpdater {
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("GitHub API вернул HTTP ${resp.code}")
+                throw IllegalStateException("GitHub вернул HTTP ${resp.code}")
             }
             val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ GitHub API")
             val json = JSONObject(body)
-            val tag = json.optString("tag_name", "").removePrefix("v").ifBlank { current }
+            val rawTag = json.optString("tag_name", "").ifBlank { "v$current" }
+            val tag = rawTag.removePrefix("v")
             val htmlUrl = json.optString("html_url", FALLBACK_RELEASES)
             val notes = json.optString("body", "").trim()
             val assets = json.optJSONArray("assets")
@@ -75,6 +116,9 @@ object AppUpdater {
                         if (name.contains("android", ignoreCase = true)) break
                     }
                 }
+            }
+            if (apkUrl.isNullOrBlank()) {
+                apkUrl = "https://github.com/abobafddsf/router-xray-panel/releases/download/$rawTag/$APK_ASSET_NAME"
             }
             UpdateInfo(
                 currentVersion = current,

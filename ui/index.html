@@ -2564,7 +2564,7 @@ async function submitBugReport() {
     const fd = new FormData();
     fd.append('text', txt);
     fd.append('contact', contact);
-    fd.append('app_version', 'Windows Web Panel v0.6.4');
+    fd.append('app_version', 'Windows Web Panel v0.6.5');
     fd.append('platform', document.getElementById('topCrumbText').textContent || 'Windows');
     if (incLogs) {
       const c1 = document.getElementById('console')?.textContent || '';

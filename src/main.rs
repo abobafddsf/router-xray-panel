@@ -483,6 +483,43 @@ fn expected_release_asset() -> &'static str {
 }
 
 pub(crate) async fn fetch_latest_release() -> anyhow::Result<(String, String, Option<String>)> {
+    let asset_name = expected_release_asset();
+    // Primary: web redirect /releases/latest -> /releases/tag/vX.Y.Z (no 60 req/hr API rate limit)
+    if let Ok(no_redir) = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 RouterXrayPanel")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        if let Ok(resp) = no_redir
+            .get("https://github.com/abobafddsf/router-xray-panel/releases/latest")
+            .send()
+            .await
+        {
+            if let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok()) {
+                if let Some(idx) = loc.find("/releases/tag/") {
+                    let raw_tag = loc[idx + "/releases/tag/".len()..]
+                        .split(['?', '#'])
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    let tag = raw_tag.trim_start_matches('v').to_string();
+                    if !tag.is_empty() {
+                        let html_url = if loc.starts_with("http") {
+                            loc.to_string()
+                        } else {
+                            format!("https://github.com{loc}")
+                        };
+                        let dl_url = format!(
+                            "https://github.com/abobafddsf/router-xray-panel/releases/download/{raw_tag}/{asset_name}"
+                        );
+                        return Ok((tag, html_url, Some(dl_url)));
+                    }
+                }
+            }
+        }
+    }
+
     let client = reqwest::Client::builder()
         .user_agent("router-xray-panel")
         .timeout(std::time::Duration::from_secs(10))
@@ -499,7 +536,6 @@ pub(crate) async fn fetch_latest_release() -> anyhow::Result<(String, String, Op
         .trim_start_matches('v')
         .to_string();
     let html_url = val["html_url"].as_str().unwrap_or("").to_string();
-    let asset_name = expected_release_asset();
     let dl_url = val["assets"]
         .as_array()
         .and_then(|arr| {

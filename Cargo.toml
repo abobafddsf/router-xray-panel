@@ -1,6 +1,6 @@
 [package]
 name = "router-xray-panel"
-version = "0.6.4"
+version = "0.6.5"
 edition = "2021"
 description = "Local web panel in Rust to install and manage Xray (VLESS Reality / TLS) on ASUS, OpenWrt, GL.iNet, and Keenetic (Entware) routers"
 license = "MIT"
