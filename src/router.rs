@@ -1439,6 +1439,181 @@ echo "$WAN_JSON"
     }))
 }
 
+pub async fn detect_router_wizard(cfg: &RouterConfig) -> Result<serde_json::Value> {
+    let host = if cfg.host.trim().is_empty() {
+        "192.168.1.1".to_string()
+    } else {
+        cfg.host.trim().to_string()
+    };
+    let port = if cfg.port == 0 { 22 } else { cfg.port };
+    let ssh_open = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::net::TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    .map(|r| r.is_ok())
+    .unwrap_or(false);
+
+    let admin_url = format!("http://{host}/");
+    let mut fp = String::new();
+    if let Ok(client) = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 RouterXrayPanel")
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+    {
+        if let Ok(resp) = client.get(&admin_url).send().await {
+            let srv = resp
+                .headers()
+                .get("server")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let auth = resp
+                .headers()
+                .get("www-authenticate")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let final_url = resp.url().to_string();
+            let body = resp.text().await.unwrap_or_default();
+            let snippet: String = body.chars().take(6000).collect();
+            fp = format!("{srv}\n{final_url}\n{auth}\n{snippet}").to_lowercase();
+        }
+    }
+
+    let (brand, support_level, summary, steps, fw_url): (&str, &str, String, Vec<&str>, Option<&str>) =
+        if fp.contains("asus") || fp.contains("main_login.asp") || fp.contains("asuswrt") {
+            (
+                "ASUS (ASUSWRT / Merlin)",
+                "supported",
+                if ssh_open {
+                    "Роутер полностью поддерживается и SSH уже открыт! Нажмите «Проверить роутер».".into()
+                } else {
+                    "Роутер ASUS полностью поддерживается, нужно только включить SSH в админке.".into()
+                },
+                vec![
+                    "Откройте админку роутера и войдите под логином администратора.",
+                    "Администрирование -> Система -> Служба -> Включить SSH = «Только LAN» (порт 22).",
+                    "Нажмите «Применить» и вернитесь в панель.",
+                ],
+                None,
+            )
+        } else if fp.contains("openwrt") || fp.contains("immortalwrt") || fp.contains("gl.inet") || fp.contains("gl-inet")
+            || (fp.contains("luci") && !fp.contains("xiaoqiang") && !fp.contains("miwifi"))
+        {
+            (
+                if fp.contains("gl.inet") || fp.contains("gl-inet") { "GL.iNet (OpenWrt)" } else { "OpenWrt / ImmortalWrt" },
+                "supported",
+                "Полностью поддерживается (iptables и nftables/fw4). Обычно логин — root.".into(),
+                vec![
+                    "Укажите логин root и пароль от веб-интерфейса LuCI.",
+                    "Если SSH закрыт: System -> Administration -> SSH Access (Interface: lan, Port: 22).",
+                ],
+                None,
+            )
+        } else if fp.contains("padavan") || fp.contains("rt-n56u") {
+            (
+                "Padavan",
+                "supported",
+                "Прошивка Padavan полностью поддерживается (/etc/storage/xray-panel).".into(),
+                vec![
+                    "Откройте админку -> Администрирование -> Сервисы -> Включить SSH-сервер = Да.",
+                    "Введите логин (обычно admin) и пароль роутера.",
+                ],
+                None,
+            )
+        } else if fp.contains("keenetic") || fp.contains("ndm") {
+            (
+                "Keenetic",
+                if ssh_open { "supported" } else { "firmware_needed" },
+                "Keenetic поддерживается при установленном пакете OPKG (Entware).".into(),
+                vec![
+                    "В админке Keenetic установите компонент «Поддержка открытых пакетов (OPKG)».",
+                    "Настройте Entware (порт SSH обычно 222) и подключитесь под логином root.",
+                ],
+                None,
+            )
+        } else if fp.contains("xiaoqiang") || fp.contains("miwifi") || fp.contains("mi router") {
+            (
+                "Xiaomi MiWiFi",
+                if ssh_open { "supported" } else { "firmware_needed" },
+                if ssh_open {
+                    "SSH открыт! Xiaomi MiWiFi поддерживается напрямую (/data/xray-panel).".into()
+                } else {
+                    "На стоковом Xiaomi MiWiFi SSH закрыт. Откройте SSH (xmir-patcher) или прошейте OpenWrt.".into()
+                },
+                vec![
+                    "Проверьте модель и точную ревизию в OpenWrt Firmware Selector (AX3000T, AX3600, AX6000, 4A Gigabit).",
+                    "Либо откройте SSH на стоковой прошивке по кабелю — после этого панель сразу заработает.",
+                ],
+                Some("https://firmware-selector.openwrt.org/"),
+            )
+        } else if fp.contains("huawei") || fp.contains("hilink") || fp.contains("echolife") || fp.contains("honor") {
+            (
+                "Huawei / Honor (HiLink / HarmonyOS)",
+                "unsupported",
+                "Заводская прошивка Huawei закрыта: нет SSH и нет OpenWrt для современных моделей.".into(),
+                vec![
+                    "На Huawei AX2/AX3/AX3 Pro/WS5200/WS7100/BE3 нельзя загрузить Xray или OpenWrt.",
+                    "Используйте Huawei как ONT/мост, а за ним поставьте роутер ASUS, Keenetic, OpenWrt, GL.iNet или Cudy.",
+                ],
+                None,
+            )
+        } else if fp.contains("tp-link") || fp.contains("tplink") || fp.contains("archer") || fp.contains("cudy") || fp.contains("netgear") || fp.contains("d-link") {
+            (
+                "TP-Link / Cudy / Netgear / D-Link (сток)",
+                "firmware_needed",
+                "На стоковой прошивке нет SSH. Для работы панели нужна прошивка OpenWrt (если модель поддерживается).".into(),
+                vec![
+                    "Посмотрите точную модель и аппаратную ревизию (v1/v2/v4) на наклейке снизу роутера.",
+                    "Найдите её в OpenWrt Firmware Selector и скачайте Factory (.bin) строго под вашу ревизию.",
+                    "Прошивайте по кабелю через веб-админку роутера.",
+                ],
+                Some("https://firmware-selector.openwrt.org/"),
+            )
+        } else if fp.contains("mikrotik") || fp.contains("routeros") || fp.contains("webfig") {
+            (
+                "MikroTik (RouterOS)",
+                "unsupported",
+                "У MikroTik собственная ОС RouterOS без стандартного Linux shell/iptables.".into(),
+                vec![
+                    "На MikroTik ARM/ARM64/x86 с RouterOS v7 Xray ставится через Container (Docker) или WireGuard.",
+                ],
+                None,
+            )
+        } else if ssh_open {
+            (
+                "Linux-роутер (SSH открыт)",
+                "supported",
+                format!("Порт SSH ({port}) на {host} открыт! Введите логин/пароль и нажмите «Проверить роутер»."),
+                vec!["Введите логин (root или admin) и пароль роутера."],
+                None,
+            )
+        } else {
+            (
+                "Роутер не распознан",
+                "firmware_needed",
+                format!("Порт SSH ({port}) на {host} закрыт, а веб-админка не определилась."),
+                vec![
+                    "Проверьте, что вы подключены к сети роутера и указали верный IP (192.168.1.1 / 192.168.0.1 / 192.168.50.1).",
+                    "Откройте веб-админку роутера и включите SSH (или проверьте модель в OpenWrt Firmware Selector).",
+                ],
+                Some("https://firmware-selector.openwrt.org/"),
+            )
+        };
+
+    Ok(serde_json::json!({
+        "host": host,
+        "brand": brand,
+        "support_level": support_level,
+        "ssh_open": ssh_open,
+        "summary": summary,
+        "steps": steps,
+        "admin_url": admin_url,
+        "firmware_url": fw_url
+    }))
+}
+
 pub async fn collect_full_debug_logs(cfg: &RouterConfig) -> Result<String> {
     let cmd = r#"
 echo "=== ROUTER MODEL & FIRMWARE ==="

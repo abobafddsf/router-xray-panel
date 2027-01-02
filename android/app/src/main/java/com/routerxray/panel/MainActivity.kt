@@ -108,6 +108,7 @@ fun RouterPanelApp(
 
     var showBugDialog by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
+    var wizardResult by remember { mutableStateOf<RouterWizardResult?>(null) }
     var bugText by remember { mutableStateOf("") }
     var bugContact by remember { mutableStateOf("") }
     var bugIncludeLogs by remember { mutableStateOf(true) }
@@ -527,6 +528,16 @@ fun RouterPanelApp(
                         runTask("Проверяю внешний IP роутера...") {
                             RouterEngine.checkRouterIp(state.router)
                         }
+                    },
+                    onRunWizard = {
+                        runTask("Определяю роутер и проверяю порт SSH...") {
+                            val res = RouterWizard.detect(state.router)
+                            if (res.host.isNotBlank() && res.host != state.router.host) {
+                                updateState { it.copy(router = it.router.copy(host = res.host)) }
+                            }
+                            wizardResult = res
+                            "Мастер: ${res.brand} (${res.host}, SSH: ${if (res.sshOpen) "открыт" else "закрыт"})"
+                        }
                     }
                 )
 
@@ -909,6 +920,82 @@ fun RouterPanelApp(
             }
         )
     }
+
+    val wiz = wizardResult
+    if (wiz != null) {
+        AlertDialog(
+            onDismissRequest = { wizardResult = null },
+            icon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
+            title = { Text("Мастер настройки роутера") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = when (wiz.supportLevel) {
+                                "supported" -> MaterialTheme.colorScheme.primaryContainer
+                                "unsupported" -> MaterialTheme.colorScheme.errorContainer
+                                else -> MaterialTheme.colorScheme.tertiaryContainer
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(wiz.brand, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Адрес: ${wiz.host} · SSH: ${if (wiz.sshOpen) "открыт" else "закрыт"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(wiz.summary, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("Что нужно сделать:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    wiz.steps.forEachIndexed { idx, step ->
+                        Text("${idx + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(wiz.adminUrl)))
+                                } catch (_: Exception) {}
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Админка")
+                        }
+                        if (!wiz.firmwareUrl.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(wiz.firmwareUrl)))
+                                    } catch (_: Exception) {}
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("OpenWrt")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { wizardResult = null }) {
+                    Text("Понятно")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -924,7 +1011,8 @@ fun RouterTab(
     onStartVpn: () -> Unit,
     onStopVpn: () -> Unit,
     onAutostart: (Boolean) -> Unit,
-    onCheckIp: () -> Unit
+    onCheckIp: () -> Unit,
+    onRunWizard: () -> Unit
 ) {
     var passVisible by remember { mutableStateOf(false) }
     val cfg = state.router
@@ -1086,6 +1174,11 @@ fun RouterTab(
                         Spacer(Modifier.width(6.dp))
                         Text("На роутер")
                     }
+                }
+                FilledTonalButton(onClick = onRunWizard, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.AutoFixHigh, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Мастер настройки и совместимости роутера")
                 }
             }
         }

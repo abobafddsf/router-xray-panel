@@ -61,6 +61,14 @@ object AppUpdater {
 
     val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "0.8.2",
+            title = "Мастер определения и настройки роутера",
+            items = listOf(
+                "Автоопределение бренда роутера по локальной веб-админке и порту SSH (ASUS, OpenWrt, GL.iNet, Keenetic, Padavan, Xiaomi, TP-Link, Cudy, Huawei, MikroTik).",
+                "Пошаговая инструкция включения SSH, быстрый переход в админку роутера и ссылка на официальный OpenWrt Firmware Selector."
+            )
+        ),
+        ChangelogEntry(
             version = "0.8.1",
             title = "Надёжные фоновые пуш-уведомления (каждые 5 минут)",
             items = listOf(

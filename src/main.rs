@@ -146,6 +146,14 @@ async fn telegram_all_net_api(
     }
 }
 
+async fn router_wizard_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
+    let cfg = st.data.read().await.router.clone();
+    match router::detect_router_wizard(&cfg).await {
+        Ok(val) => (StatusCode::OK, Json(json!({ "ok": true, "wizard": val }))),
+        Err(e) => api_err(e),
+    }
+}
+
 async fn full_logs_api(State(st): State<Arc<SharedState>>) -> impl IntoResponse {
     let cfg = st.data.read().await.router.clone();
     match router::collect_full_debug_logs(&cfg).await {
@@ -992,6 +1000,7 @@ async fn main() {
         .route("/api/router/stop", post(stop_vpn_api))
         .route("/api/router/diagnose", post(diagnose_router_api))
         .route("/api/router/full-logs", post(full_logs_api))
+        .route("/api/router/wizard", post(router_wizard_api))
         .route("/api/router/fix", post(fix_router_api))
         .route("/api/router/clients", post(list_clients_api))
         .route("/api/router/autostart", post(autostart_api))
