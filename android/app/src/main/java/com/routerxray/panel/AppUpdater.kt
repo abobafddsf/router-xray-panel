@@ -1,15 +1,18 @@
 package com.routerxray.panel
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -20,7 +23,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,10 +54,20 @@ object AppUpdater {
     private const val REPO_API = "https://api.github.com/repos/abobafddsf/router-xray-panel/releases/latest"
     private const val FALLBACK_RELEASES = "https://github.com/abobafddsf/router-xray-panel/releases"
     private const val APK_ASSET_NAME = "router-xray-panel-android.apk"
-    private const val NOTIF_CHANNEL_ID = "router_xray_updates"
+    private const val NOTIF_CHANNEL_ID = "router_xray_updates_v2"
     private const val NOTIF_ID = 7074
+    const val ACTION_CHECK_UPDATE = "com.routerxray.panel.ACTION_CHECK_UPDATE"
+    private const val ALARM_INTERVAL_MS = 5L * 60L * 1000L // 5 minutes
 
     val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            version = "0.8.1",
+            title = "Надёжные фоновые пуш-уведомления (каждые 5 минут)",
+            items = listOf(
+                "Добавлен Doze-устойчивый планировщик AlarmManager + автозапуск после перезагрузки (BOOT_COMPLETED).",
+                "Уведомления об обновлениях теперь всплывают сверху экрана (IMPORTANCE_HIGH) даже при полностью закрытом приложении."
+            )
+        ),
         ChangelogEntry(
             version = "0.8.0",
             title = "Поддержка всех популярных Linux-роутеров",
@@ -146,9 +161,10 @@ object AppUpdater {
             val ch = NotificationChannel(
                 NOTIF_CHANNEL_ID,
                 "Обновления приложения",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Уведомления о выходе новых версий Router Xray Panel"
+                enableVibration(true)
             }
             nm.createNotificationChannel(ch)
         }
@@ -181,7 +197,29 @@ object AppUpdater {
         prefs.edit().putString("last_notified_version", info.latestVersion).apply()
     }
 
+    fun scheduleNextAlarm(context: Context, delayMs: Long = ALARM_INTERVAL_MS) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context.applicationContext, UpdateAlarmReceiver::class.java).apply {
+            action = ACTION_CHECK_UPDATE
+        }
+        val pi = PendingIntent.getBroadcast(
+            context.applicationContext,
+            7081,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = SystemClock.elapsedRealtime() + delayMs
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Exception) {}
+    }
+
     fun scheduleBackgroundChecks(context: Context) {
+        scheduleNextAlarm(context, ALARM_INTERVAL_MS)
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -190,7 +228,7 @@ object AppUpdater {
             .build()
         WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
             "router_xray_bg_update_check",
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             req
         )
     }
@@ -415,11 +453,37 @@ object AppUpdater {
     }
 }
 
+class UpdateAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val appCtx = context.applicationContext
+        val action = intent?.action ?: ""
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            AppUpdater.scheduleBackgroundChecks(appCtx)
+            return
+        }
+        // Re-schedule next check immediately so the chain never breaks
+        AppUpdater.scheduleNextAlarm(appCtx)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val info = AppUpdater.checkForUpdate()
+                if (info.hasUpdate) {
+                    AppUpdater.showUpdateNotification(appCtx, info, force = false)
+                }
+            } catch (_: Exception) {
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
 class UpdateCheckWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        AppUpdater.scheduleNextAlarm(applicationContext)
         return try {
             val info = AppUpdater.checkForUpdate()
             if (info.hasUpdate) {
