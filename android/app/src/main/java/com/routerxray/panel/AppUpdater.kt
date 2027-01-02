@@ -54,6 +54,16 @@ object AppUpdater {
 
     val LOCAL_CHANGELOG: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "0.8.0",
+            title = "Поддержка всех популярных Linux-роутеров",
+            items = listOf(
+                "Добавлена поддержка OpenWrt 22/23/24 и GL.iNet с nftables (fw4) без iptables.",
+                "Добавлена нативная поддержка Padavan (/etc/storage + mtd_storage.sh save).",
+                "Добавлена поддержка Xiaomi MiWiFi с открытым SSH (/data/xray-panel + UCI автозапуск).",
+                "Добавлена поддержка универсальных Linux/Armbian/x86 роутеров."
+            )
+        ),
+        ChangelogEntry(
             version = "0.7.6",
             title = "Автоматические фоновые пуш-уведомления об обновлениях",
             items = listOf(

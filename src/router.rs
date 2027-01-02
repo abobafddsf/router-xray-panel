@@ -14,6 +14,9 @@ pub enum RouterPlatform {
     Asuswrt,
     OpenWrt,
     Keenetic,
+    Padavan,
+    XiaomiMiWifi,
+    GenericLinux,
 }
 
 impl RouterPlatform {
@@ -22,14 +25,26 @@ impl RouterPlatform {
             RouterPlatform::Asuswrt => "ASUSWRT",
             RouterPlatform::OpenWrt => "OpenWrt",
             RouterPlatform::Keenetic => "Keenetic (Entware)",
+            RouterPlatform::Padavan => "Padavan",
+            RouterPlatform::XiaomiMiWifi => "Xiaomi MiWiFi",
+            RouterPlatform::GenericLinux => "Linux Router",
         }
     }
 
     pub fn from_tag(s: &str) -> Self {
-        match s.trim().to_lowercase().as_str() {
-            "openwrt" => RouterPlatform::OpenWrt,
-            "keenetic" => RouterPlatform::Keenetic,
-            _ => RouterPlatform::Asuswrt,
+        let low = s.trim().to_lowercase();
+        if low.contains("miwifi") || low.contains("xiaomi") {
+            RouterPlatform::XiaomiMiWifi
+        } else if low.contains("padavan") {
+            RouterPlatform::Padavan
+        } else if low.contains("openwrt") || low.contains("gl.inet") {
+            RouterPlatform::OpenWrt
+        } else if low.contains("keenetic") {
+            RouterPlatform::Keenetic
+        } else if low.contains("linux") {
+            RouterPlatform::GenericLinux
+        } else {
+            RouterPlatform::Asuswrt
         }
     }
 
@@ -38,13 +53,26 @@ impl RouterPlatform {
             RouterPlatform::Asuswrt => "/jffs/xray",
             RouterPlatform::OpenWrt => "/etc/xray-panel",
             RouterPlatform::Keenetic => "/opt/etc/xray-panel",
+            RouterPlatform::Padavan => "/etc/storage/xray-panel",
+            RouterPlatform::XiaomiMiWifi => "/data/xray-panel",
+            RouterPlatform::GenericLinux => "/opt/xray-panel",
         }
     }
 }
 
 pub async fn probe_router(cfg: &RouterConfig) -> Result<RouterStatus> {
     let cmd = r#"
-if [ -f /etc/openwrt_release ]; then
+if [ -f /usr/share/xiaoqiang/xiaoqiang_version ] || [ -d /data/userdisk ]; then
+    PLAT="miwifi"
+    AVAIL=$(df -k /data 2>/dev/null | awk 'NR==2{print $4}')
+    if [ "${AVAIL:-0}" -ge 16384 ]; then BASE="/data/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "$BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+elif [ -f /etc/storage/post_wan_script.sh ] || [ -x /sbin/mtd_storage.sh ]; then
+    PLAT="padavan"
+    AVAIL=$(df -k /etc/storage 2>/dev/null | awk 'NR==2{print $4}')
+    if [ "${AVAIL:-0}" -ge 16384 ]; then BASE="/etc/storage/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "$BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+elif [ -f /etc/openwrt_release ]; then
     PLAT="openwrt"
     AVAIL=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')
     [ -z "$AVAIL" ] && AVAIL=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
@@ -61,7 +89,7 @@ elif [ -f /opt/etc/entware_release ] && [ ! -d /jffs ]; then
     PLAT="keenetic"
     BASE="/opt/etc/xray-panel"
     STOR=$(df -h /opt 2>/dev/null | awk 'NR==2{print $4" / "$2}')
-else
+elif [ -d /jffs ] || command -v nvram >/dev/null 2>&1; then
     PLAT="asuswrt"
     JFFS_AVAIL=$(df -k /jffs 2>/dev/null | awk 'NR==2{print $4}')
     USB_BASE=""
@@ -88,12 +116,22 @@ else
         BASE="/tmp/xray-panel"
         STOR=$(df -h /tmp 2>/dev/null | awk 'NR==2{print $4" / "$2" (RAM)"}')
     fi
+else
+    PLAT="linux"
+    AVAIL=$(df -k /opt 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -w /opt ] && [ "${AVAIL:-0}" -ge 16384 ]; then BASE="/opt/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "$BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
 fi
 
 RMODEL=""
-if [ -f /tmp/sysinfo/model ]; then
+if [ -f /usr/share/xiaoqiang/xiaoqiang_version ]; then
+    HW=$(grep -m1 'HARDWARE' /usr/share/xiaoqiang/xiaoqiang_version 2>/dev/null | cut -d"'" -f2)
+    ROM=$(grep -m1 'ROM' /usr/share/xiaoqiang/xiaoqiang_version 2>/dev/null | cut -d"'" -f2)
+    [ -n "$HW" ] && RMODEL="Xiaomi $HW (MiWiFi $ROM)"
+fi
+if [ -z "$RMODEL" ] && [ -f /tmp/sysinfo/model ]; then
     RMODEL=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)
-elif [ -f /proc/device-tree/model ]; then
+elif [ -z "$RMODEL" ] && [ -f /proc/device-tree/model ]; then
     RMODEL=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)
 fi
 if [ -z "$RMODEL" ] && command -v nvram >/dev/null 2>&1; then
@@ -428,8 +466,8 @@ pub async fn write_router_scripts(
         .filter(|s| !s.is_empty())
         .unwrap_or(match plat {
             RouterPlatform::Asuswrt => "wl0.2",
-            RouterPlatform::OpenWrt => "br-lan",
-            RouterPlatform::Keenetic => "br0",
+            RouterPlatform::OpenWrt | RouterPlatform::XiaomiMiWifi => "br-lan",
+            RouterPlatform::Keenetic | RouterPlatform::Padavan | RouterPlatform::GenericLinux => "br0",
         });
 
     let mut bypass_list = vec![
@@ -535,19 +573,24 @@ iptables -I FORWARD 1 -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DROP
             );
             (stop, start)
         }
-        RouterPlatform::OpenWrt | RouterPlatform::Keenetic => {
+        RouterPlatform::OpenWrt | RouterPlatform::Keenetic | RouterPlatform::Padavan | RouterPlatform::XiaomiMiWifi | RouterPlatform::GenericLinux => {
             let stop = format!(
                 r#"#!/bin/sh
+if [ -f /tmp/xray_wd.pid ]; then kill $(cat /tmp/xray_wd.pid) 2>/dev/null || true; rm -f /tmp/xray_wd.pid; fi
 killall xray 2>/dev/null || true
 
-iptables -t nat -D PREROUTING -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null || true
-iptables -t nat -D PREROUTING -i {primary_iface} -p tcp -j XRAY_IOT 2>/dev/null || true
-iptables -t nat -F XRAY_IOT 2>/dev/null || true
-iptables -t nat -X XRAY_IOT 2>/dev/null || true
-
-iptables -D INPUT -i {primary_iface} -p tcp --dport 12345 -j ACCEPT 2>/dev/null || true
-iptables -D INPUT -i {primary_iface} -p udp --dport 1053 -j ACCEPT 2>/dev/null || true
-iptables -D FORWARD -i {primary_iface} -p udp --dport 443 -j DROP 2>/dev/null || true
+if command -v iptables >/dev/null 2>&1; then
+    while iptables -t nat -D PREROUTING -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null; do :; done
+    while iptables -t nat -D PREROUTING -i {primary_iface} -p tcp -j XRAY_IOT 2>/dev/null; do :; done
+    iptables -t nat -F XRAY_IOT 2>/dev/null || true
+    iptables -t nat -X XRAY_IOT 2>/dev/null || true
+    while iptables -D INPUT -i {primary_iface} -p tcp --dport 12345 -j ACCEPT 2>/dev/null; do :; done
+    while iptables -D INPUT -i {primary_iface} -p udp --dport 1053 -j ACCEPT 2>/dev/null; do :; done
+    while iptables -D FORWARD -i {primary_iface} -p udp --dport 443 -j DROP 2>/dev/null; do :; done
+fi
+if command -v nft >/dev/null 2>&1; then
+    nft delete table ip xray_panel 2>/dev/null || true
+fi
 "#
             );
 
@@ -569,21 +612,40 @@ if [ ! -x /tmp/xray ]; then
     chmod +x /tmp/xray
 fi
 
-/tmp/xray run -c {base_dir}/config.json >/tmp/xray.log 2>&1 &
+(
+    while true; do
+        GOMEMLIMIT=36MiB GOGC=30 /tmp/xray run -c {base_dir}/config.json >/tmp/xray.log 2>&1
+        sleep 2
+    done
+) </dev/null >/dev/null 2>&1 &
+echo $! > /tmp/xray_wd.pid
 sleep 2
 
-iptables -t nat -N XRAY_IOT
-for net in {bypass_str}; do
-    iptables -t nat -A XRAY_IOT -d "$net" -j RETURN
-done
-iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
-
-iptables -t nat -I PREROUTING 1 -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053
-iptables -t nat -I PREROUTING 2 -i {primary_iface} -p tcp -j XRAY_IOT
-
-iptables -I INPUT 1 -i {primary_iface} -p tcp --dport 12345 -j ACCEPT
-iptables -I INPUT 2 -i {primary_iface} -p udp --dport 1053 -j ACCEPT
-iptables -I FORWARD 1 -i {primary_iface} -p udp --dport 443 -j DROP
+if command -v iptables >/dev/null 2>&1 && iptables -t nat -L PREROUTING >/dev/null 2>&1; then
+    iptables -t nat -N XRAY_IOT
+    for net in {bypass_str}; do
+        iptables -t nat -A XRAY_IOT -d "$net" -j RETURN
+    done
+    iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
+    iptables -t nat -I PREROUTING 1 -i {primary_iface} -p udp --dport 53 -j REDIRECT --to-ports 1053
+    iptables -t nat -I PREROUTING 2 -i {primary_iface} -p tcp -j XRAY_IOT
+    iptables -I INPUT 1 -i {primary_iface} -p tcp --dport 12345 -j ACCEPT
+    iptables -I INPUT 2 -i {primary_iface} -p udp --dport 1053 -j ACCEPT
+    iptables -I FORWARD 1 -i {primary_iface} -p udp --dport 443 -j DROP
+elif command -v nft >/dev/null 2>&1; then
+    nft add table ip xray_panel
+    nft add chain ip xray_panel prerouting '{{ type nat hook prerouting priority dstnat - 10; policy accept; }}'
+    for net in {bypass_str}; do
+        nft add rule ip xray_panel prerouting ip daddr "$net" return
+    done
+    nft add rule ip xray_panel prerouting iifname "{primary_iface}" udp dport 53 redirect to :1053
+    nft add rule ip xray_panel prerouting iifname "{primary_iface}" tcp dport 1-65535 redirect to :12345
+    nft add chain ip xray_panel forward '{{ type filter hook forward priority 0; policy accept; }}'
+    nft add rule ip xray_panel forward iifname "{primary_iface}" udp dport 443 drop
+else
+    echo "ERROR: не найден ни iptables, ни nft (nftables)"
+    exit 1
+fi
 "#
             );
             (stop, start)
@@ -1263,6 +1325,42 @@ pub async fn configure_autostart(cfg: &RouterConfig, enable: bool) -> Result<Str
             } else {
                 run_ssh(cfg, "rm -f /opt/etc/init.d/S99xray-panel").await?;
                 Ok("[Keenetic] Автозапуск отключён.".into())
+            }
+        }
+        RouterPlatform::Padavan => {
+            if enable {
+                let cmd = format!(
+                    "grep -q '{base_dir}/start.sh' /etc/storage/post_wan_script.sh 2>/dev/null || printf '\\n{base_dir}/start.sh &\\n' >> /etc/storage/post_wan_script.sh; mtd_storage.sh save 2>/dev/null || true"
+                );
+                run_ssh(cfg, &cmd).await?;
+                Ok("[Padavan] Автозапуск добавлен в /etc/storage/post_wan_script.sh и сохранён в NVRAM!".into())
+            } else {
+                run_ssh(cfg, "sed -i '/xray-panel\\/start.sh/d' /etc/storage/post_wan_script.sh 2>/dev/null || true; mtd_storage.sh save 2>/dev/null || true").await?;
+                Ok("[Padavan] Автозапуск отключён.".into())
+            }
+        }
+        RouterPlatform::XiaomiMiWifi => {
+            if enable {
+                let cmd = format!(
+                    "nvram set boot_wait=on && uci set firewall.xray_panel=include && uci set firewall.xray_panel.type=script && uci set firewall.xray_panel.path='{base_dir}/start.sh' && uci set firewall.xray_panel.enabled=1 && uci commit firewall"
+                );
+                run_ssh(cfg, &cmd).await?;
+                Ok("[Xiaomi MiWiFi] Автозапуск включён через UCI firewall include!".into())
+            } else {
+                run_ssh(cfg, "uci delete firewall.xray_panel 2>/dev/null || true; uci commit firewall 2>/dev/null || true").await?;
+                Ok("[Xiaomi MiWiFi] Автозапуск отключён.".into())
+            }
+        }
+        RouterPlatform::GenericLinux => {
+            if enable {
+                let cmd = format!(
+                    "grep -q '{base_dir}/start.sh' /etc/rc.local 2>/dev/null || sed -i 's|^exit 0|{base_dir}/start.sh \\&\\nexit 0|' /etc/rc.local 2>/dev/null || true"
+                );
+                run_ssh(cfg, &cmd).await?;
+                Ok("[Linux] Автозапуск добавлен в /etc/rc.local!".into())
+            } else {
+                run_ssh(cfg, "sed -i '/xray-panel\\/start.sh/d' /etc/rc.local 2>/dev/null || true").await?;
+                Ok("[Linux] Автозапуск отключён.".into())
             }
         }
         RouterPlatform::Asuswrt => {

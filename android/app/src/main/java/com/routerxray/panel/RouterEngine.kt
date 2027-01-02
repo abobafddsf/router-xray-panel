@@ -21,6 +21,9 @@ object RouterEngine {
         status.baseDir.startsWith("/tmp/") -> "/tmp/zapret-panel"
         status.platform.equals("OpenWrt", ignoreCase = true) -> "/etc/zapret-panel"
         status.platform.contains("Keenetic", ignoreCase = true) -> "/opt/etc/zapret-panel"
+        status.platform.equals("Padavan", ignoreCase = true) -> "/etc/storage/zapret-panel"
+        status.platform.contains("MiWiFi", ignoreCase = true) -> "/data/zapret-panel"
+        status.platform.contains("Linux", ignoreCase = true) -> "/opt/zapret-panel"
         else -> "/jffs/zapret"
     }
 
@@ -44,7 +47,17 @@ object RouterEngine {
 
     suspend fun probeRouter(cfg: RouterConfig): RouterStatus {
         val cmd = """
-if [ -f /etc/openwrt_release ]; then
+if [ -f /usr/share/xiaoqiang/xiaoqiang_version ] || [ -d /data/userdisk ]; then
+    PLAT="Xiaomi MiWiFi"
+    AVAIL=$(df -k /data 2>/dev/null | awk 'NR==2{print $4}')
+    if [ "${'$'}{AVAIL:-0}" -ge 16384 ]; then BASE="/data/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "${'$'}BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+elif [ -f /etc/storage/post_wan_script.sh ] || [ -x /sbin/mtd_storage.sh ]; then
+    PLAT="Padavan"
+    AVAIL=$(df -k /etc/storage 2>/dev/null | awk 'NR==2{print $4}')
+    if [ "${'$'}{AVAIL:-0}" -ge 16384 ]; then BASE="/etc/storage/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "${'$'}BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
+elif [ -f /etc/openwrt_release ]; then
     PLAT="OpenWrt"
     AVAIL=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}')
     [ -z "${'$'}AVAIL" ] && AVAIL=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
@@ -56,7 +69,7 @@ elif [ -f /opt/etc/entware_release ] && [ ! -d /jffs ]; then
     PLAT="Keenetic (Entware)"
     BASE="/opt/etc/xray-panel"
     STOR=$(df -h /opt 2>/dev/null | awk 'NR==2{print $4" / "$2}')
-else
+elif [ -d /jffs ] || command -v nvram >/dev/null 2>&1; then
     PLAT="ASUSWRT"
     JFFS_AVAIL=$(df -k /jffs 2>/dev/null | awk 'NR==2{print $4}')
     USB_BASE=""
@@ -75,11 +88,21 @@ else
     else
         BASE="/tmp/xray-panel"; STOR=$(df -h /tmp 2>/dev/null | awk 'NR==2{print $4" / "$2" (RAM)"}')
     fi
+else
+    PLAT="Linux Router"
+    AVAIL=$(df -k /opt 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -w /opt ] && [ "${'$'}{AVAIL:-0}" -ge 16384 ]; then BASE="/opt/xray-panel"; else BASE="/tmp/xray-panel"; fi
+    STOR=$(df -h "${'$'}BASE" 2>/dev/null | awk 'NR==2{print $4" / "$2}')
 fi
 RMODEL=""
-if [ -f /tmp/sysinfo/model ]; then
+if [ -f /usr/share/xiaoqiang/xiaoqiang_version ]; then
+    HW=$(grep -m1 'HARDWARE' /usr/share/xiaoqiang/xiaoqiang_version 2>/dev/null | cut -d"'" -f2)
+    ROM=$(grep -m1 'ROM' /usr/share/xiaoqiang/xiaoqiang_version 2>/dev/null | cut -d"'" -f2)
+    [ -n "${'$'}HW" ] && RMODEL="Xiaomi ${'$'}HW (MiWiFi ${'$'}ROM)"
+fi
+if [ -z "${'$'}RMODEL" ] && [ -f /tmp/sysinfo/model ]; then
     RMODEL=$(tr -d '\0\r\n' < /tmp/sysinfo/model 2>/dev/null)
-elif [ -f /proc/device-tree/model ]; then
+elif [ -z "${'$'}RMODEL" ] && [ -f /proc/device-tree/model ]; then
     RMODEL=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)
 fi
 if [ -z "${'$'}RMODEL" ] && command -v nvram >/dev/null 2>&1; then
@@ -244,13 +267,18 @@ while iptables -D FORWARD -m mark --mark 0x4800/0x4800 -p udp --dport 443 -j DRO
             """#!/bin/sh
 if [ -f /tmp/xray_wd.pid ]; then kill $(cat /tmp/xray_wd.pid) 2>/dev/null || true; rm -f /tmp/xray_wd.pid; fi
 killall xray 2>/dev/null || true
-while iptables -t nat -D PREROUTING -i $primaryIf -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null; do :; done
-while iptables -t nat -D PREROUTING -i $primaryIf -p tcp -j XRAY_IOT 2>/dev/null; do :; done
-iptables -t nat -F XRAY_IOT 2>/dev/null || true
-iptables -t nat -X XRAY_IOT 2>/dev/null || true
-while iptables -D INPUT -i $primaryIf -p tcp --dport 12345 -j ACCEPT 2>/dev/null; do :; done
-while iptables -D INPUT -i $primaryIf -p udp --dport 1053 -j ACCEPT 2>/dev/null; do :; done
-while iptables -D FORWARD -i $primaryIf -p udp --dport 443 -j DROP 2>/dev/null; do :; done
+if command -v iptables >/dev/null 2>&1; then
+    while iptables -t nat -D PREROUTING -i $primaryIf -p udp --dport 53 -j REDIRECT --to-ports 1053 2>/dev/null; do :; done
+    while iptables -t nat -D PREROUTING -i $primaryIf -p tcp -j XRAY_IOT 2>/dev/null; do :; done
+    iptables -t nat -F XRAY_IOT 2>/dev/null || true
+    iptables -t nat -X XRAY_IOT 2>/dev/null || true
+    while iptables -D INPUT -i $primaryIf -p tcp --dport 12345 -j ACCEPT 2>/dev/null; do :; done
+    while iptables -D INPUT -i $primaryIf -p udp --dport 1053 -j ACCEPT 2>/dev/null; do :; done
+    while iptables -D FORWARD -i $primaryIf -p udp --dport 443 -j DROP 2>/dev/null; do :; done
+fi
+if command -v nft >/dev/null 2>&1; then
+    nft delete table ip xray_panel 2>/dev/null || true
+fi
 """
         }
 
@@ -287,14 +315,27 @@ if [ ! -x /tmp/xray ]; then gzip -dc $baseDir/xray.gz > /tmp/xray; chmod +x /tmp
 ( while true; do GOMEMLIMIT=36MiB GOGC=30 /tmp/xray run -c $baseDir/config.json >/tmp/xray.log 2>&1; sleep 2; done ) </dev/null >/dev/null 2>&1 &
 echo ${'$'}! > /tmp/xray_wd.pid
 sleep 2
-iptables -t nat -N XRAY_IOT
-for net in $bypassAll; do iptables -t nat -A XRAY_IOT -d "${'$'}net" -j RETURN; done
-iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
-iptables -t nat -I PREROUTING 1 -i $primaryIf -p udp --dport 53 -j REDIRECT --to-ports 1053
-iptables -t nat -I PREROUTING 2 -i $primaryIf -p tcp -j XRAY_IOT
-iptables -I INPUT 1 -i $primaryIf -p tcp --dport 12345 -j ACCEPT
-iptables -I INPUT 2 -i $primaryIf -p udp --dport 1053 -j ACCEPT
-iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
+if command -v iptables >/dev/null 2>&1 && iptables -t nat -L PREROUTING >/dev/null 2>&1; then
+    iptables -t nat -N XRAY_IOT
+    for net in $bypassAll; do iptables -t nat -A XRAY_IOT -d "${'$'}net" -j RETURN; done
+    iptables -t nat -A XRAY_IOT -p tcp -j REDIRECT --to-ports 12345
+    iptables -t nat -I PREROUTING 1 -i $primaryIf -p udp --dport 53 -j REDIRECT --to-ports 1053
+    iptables -t nat -I PREROUTING 2 -i $primaryIf -p tcp -j XRAY_IOT
+    iptables -I INPUT 1 -i $primaryIf -p tcp --dport 12345 -j ACCEPT
+    iptables -I INPUT 2 -i $primaryIf -p udp --dport 1053 -j ACCEPT
+    iptables -I FORWARD 1 -i $primaryIf -p udp --dport 443 -j DROP
+elif command -v nft >/dev/null 2>&1; then
+    nft add table ip xray_panel
+    nft add chain ip xray_panel prerouting '{ type nat hook prerouting priority dstnat - 10; policy accept; }'
+    for net in $bypassAll; do nft add rule ip xray_panel prerouting ip daddr "${'$'}net" return; done
+    nft add rule ip xray_panel prerouting iifname "$primaryIf" udp dport 53 redirect to :1053
+    nft add rule ip xray_panel prerouting iifname "$primaryIf" tcp dport 1-65535 redirect to :12345
+    nft add chain ip xray_panel forward '{ type filter hook forward priority 0; policy accept; }'
+    nft add rule ip xray_panel forward iifname "$primaryIf" udp dport 443 drop
+else
+    echo "ERROR: не найден ни iptables, ни nft (nftables)"
+    exit 1
+fi
 """
         }
 
@@ -884,6 +925,9 @@ dmesg 2>/dev/null | grep -iE 'out of memory|killed process|oom' | tail -n 10 || 
         status.baseDir.startsWith("/tmp/") -> "/tmp/mtg-panel"
         status.platform.equals("OpenWrt", ignoreCase = true) -> "/etc/mtg-panel"
         status.platform.contains("Keenetic", ignoreCase = true) -> "/opt/etc/mtg-panel"
+        status.platform.equals("Padavan", ignoreCase = true) -> "/etc/storage/mtg-panel"
+        status.platform.contains("MiWiFi", ignoreCase = true) -> "/data/mtg-panel"
+        status.platform.contains("Linux", ignoreCase = true) -> "/opt/mtg-panel"
         else -> "/jffs/mtg"
     }
 

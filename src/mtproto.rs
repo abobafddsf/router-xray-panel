@@ -33,6 +33,9 @@ fn mtg_dir_for(plat: RouterPlatform, base_dir: &str) -> String {
         RouterPlatform::Asuswrt => "/jffs/mtg".to_string(),
         RouterPlatform::OpenWrt => "/etc/mtg-panel".to_string(),
         RouterPlatform::Keenetic => "/opt/etc/mtg-panel".to_string(),
+        RouterPlatform::Padavan => "/etc/storage/mtg-panel".to_string(),
+        RouterPlatform::XiaomiMiWifi => "/data/mtg-panel".to_string(),
+        RouterPlatform::GenericLinux => "/opt/mtg-panel".to_string(),
     }
 }
 

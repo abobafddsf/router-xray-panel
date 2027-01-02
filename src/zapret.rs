@@ -20,6 +20,9 @@ fn zapret_dir_for(plat: RouterPlatform, base_dir: &str) -> String {
         RouterPlatform::Asuswrt => "/jffs/zapret".to_string(),
         RouterPlatform::OpenWrt => "/etc/zapret-panel".to_string(),
         RouterPlatform::Keenetic => "/opt/etc/zapret-panel".to_string(),
+        RouterPlatform::Padavan => "/etc/storage/zapret-panel".to_string(),
+        RouterPlatform::XiaomiMiWifi => "/data/zapret-panel".to_string(),
+        RouterPlatform::GenericLinux => "/opt/zapret-panel".to_string(),
     }
 }
 
